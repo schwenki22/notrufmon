@@ -18,6 +18,13 @@ schedule:
   window_s: 90               # the redirected call must arrive within this time
   grace_s: 120
 
+# Remote maintenance tunnel (WireGuard). Probes enrol automatically via install.sh.
+# Needs UDP <listen_port> open/forwarded to this server. Without "endpoint" no tunnel.
+# wireguard:
+#   endpoint: notruf.example.net:51820   # public name:port the probes connect to
+#   listen_port: 51820
+#   network: 10.112.0.0/24               # server gets .1, probes .2, .3, ...
+
 # Alarms: recipients, thresholds and usually the mail server are set in the web UI
 # (Alarmierung). A mail server here is only the fallback; its password goes into .env (SMTP_PASSWORD).
 # alerting:

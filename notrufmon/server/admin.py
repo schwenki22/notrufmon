@@ -85,7 +85,16 @@ def _overview(sid: str) -> dict:
     hl = {x.get("id"): x for x in ((h or {}).get("lines") or []) if isinstance(x, dict)}
     lines = [{"l": ln, "last": s.last_test(ln["id"]), "av": s.availability(ln["id"]),
               "gsm": (hl.get(ln["id"]) or {}).get("gsm")} for ln in s.lines(sid)]
-    return {"health": h, "seen": seen, "online": online, "lines": lines}
+    return {"health": h, "seen": seen, "online": online, "lines": lines, "wg": _wg_info(s.site(sid) or {})}
+
+
+def _wg_info(site: dict) -> dict:
+    hs = site.get("wg_last_handshake")
+    age, _ = _age(hs) if hs else ("nie", False)
+    # WireGuard renews the handshake every 2 minutes while there is traffic (keepalive 25 s)
+    up = bool(hs and (dt.datetime.now(dt.timezone.utc) - hs).total_seconds() < 180)
+    return {"enabled": _app().cfg().wireguard["enabled"], "address": site.get("wg_address"), "up": up,
+            "handshake": age if hs else None, "endpoint": site.get("wg_endpoint")}
 
 
 # ----------------------------------------------------------------------------- pages
@@ -158,6 +167,15 @@ async def site_testcall(request: Request, sid: str):
     _check_origin(request)
     await run_in_threadpool(_app().store().request_testcall, sid)
     return _redirect(f"/sites/{sid}", msg="Testdurchlauf angefordert – die Probe beginnt innerhalb von etwa 20 s.")
+
+
+@router.post("/sites/{sid}/wireguard/reset")
+async def site_wg_reset(request: Request, sid: str):
+    _check_origin(request)
+    await run_in_threadpool(_app().store().wg_reset, sid)
+    log.info("admin: wireguard of %s reset", sid)
+    return _redirect(f"/sites/{sid}", msg="Tunnel zurückgesetzt – auf der Probe "
+                     "„sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew“ ausführen.")
 
 
 @router.post("/sites/{sid}/delete")

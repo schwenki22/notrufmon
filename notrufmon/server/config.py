@@ -38,6 +38,12 @@ DEFAULTS = {
     },
     "alerting": {"smtp": {"host": None, "port": None, "ssl": False, "starttls": True, "username": None,
                           "password": None, "from": None, "ca_file": None}},
+    "wireguard": {
+        "endpoint": None,             # public name:port the probes connect to; None = no tunnel
+        "listen_port": 51820,
+        "network": "10.112.0.0/24",   # server .1, probes .2, .3, ...
+        "interface": "wg-notruf",
+    },
     "country_code": "352",
     "web": {"public_url": None, "timezone": "Europe/Luxembourg"},
 }
@@ -55,6 +61,8 @@ class Config:
         self.country_code = str(c["country_code"])
         self.web = c["web"]
         self.alerting = c["alerting"]
+        self.wireguard = c["wireguard"]
+        self.wireguard["enabled"] = bool(self.wireguard.get("endpoint"))
 
     @classmethod
     def load(cls, path: str | None = None) -> "Config":

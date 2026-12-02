@@ -134,3 +134,9 @@ CREATE TABLE IF NOT EXISTS maintenance (
   note       text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- 0.6: WireGuard tunnel for remote maintenance (one address per site / probe)
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_public_key text UNIQUE;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_address text UNIQUE;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_last_handshake timestamptz;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_endpoint text;

@@ -8,6 +8,14 @@
   <form method="post" action="/admin/sites/{{ site.id }}/token" onsubmit="return confirm('Neuen Token erzeugen? Der alte wird sofort ungültig.')"><button type="submit" class="secondary">Neuer Probe-Token</button></form>
 </div>
 
+{% if ov.wg.enabled %}<div class="card actions"><b>Fernwartung (WireGuard)</b>
+  {% if ov.wg.address %}<span class="{{ 'ok' if ov.wg.up else 'bad' }}">{{ ov.wg.address }}</span>
+  <span class="muted">{% if ov.wg.handshake %}letzte Verbindung {{ ov.wg.handshake }}{% else %}noch nie verbunden{% endif %}{% if ov.wg.endpoint %} · von {{ ov.wg.endpoint }}{% endif %}</span>
+  <code>ssh BENUTZER@{{ ov.wg.address }}</code>
+  <form method="post" action="/admin/sites/{{ site.id }}/wireguard/reset" onsubmit="return confirm('Tunnel zurücksetzen? Danach auf der Probe install.sh --wireguard-renew ausführen.')"><button type="submit" class="secondary">Tunnel zurücksetzen</button></form>
+  {% else %}<span class="muted">Probe hat noch keinen Tunnel angemeldet (geschieht bei install.sh)</span>{% endif %}
+</div>{% endif %}
+
 <div class="card scroll"><h2>Leitungen</h2>
 {% if ov.lines %}<table><tr><th>Leitung</th><th>Netz</th><th>Rufnummer → Ziel</th><th>SIP</th><th>Funk</th><th>Letzter Test</th><th>24 h</th><th></th></tr>
 {% for x in ov.lines %}{% set l = x.l %}

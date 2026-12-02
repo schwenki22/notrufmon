@@ -53,6 +53,23 @@ services:
     volumes:
       - ./config.yaml:/etc/notrufmon/config.yaml:ro
 
+  wireguard:
+    # WireGuard hub for remote maintenance of the probes (needs wireguard.endpoint in config.yaml;
+    # without it the service idles). Root + NET_ADMIN to create the interface on the host.
+    image: notrufmon-server:latest
+    network_mode: host
+    restart: unless-stopped
+    user: root
+    cap_add: [NET_ADMIN]
+    depends_on: {db: {condition: service_healthy}, app: {condition: service_started}}
+    command: ["python", "-m", "notrufmon.server.wgsync"]
+    environment:
+      NOTRUFMON_CONFIG: /etc/notrufmon/config.yaml
+      NOTRUFMON_DSN: postgresql://notrufmon:${DB_PASSWORD}@127.0.0.1:5433/notrufmon
+    volumes:
+      - ./config.yaml:/etc/notrufmon/config.yaml:ro
+      - wg-data:/var/lib/notrufmon-wg
+
   grafana:
     # dashboards (Lagebild, Verlauf); reads the database as grafana_ro (read-only, no passwords)
     # Login: Caddy Basic-Auth hands the user name over (auth proxy); WEB_USER is Grafana admin.
@@ -106,3 +123,4 @@ volumes:
   db-data:
   caddy-data:
   grafana-data:
+  wg-data:
