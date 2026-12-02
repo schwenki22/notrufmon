@@ -254,6 +254,11 @@ def _alerting_ctx() -> dict:
             "windows": alerter.windows(db, include_past=True, limit=30), "now": now,
             "networks": s.networks(), "sites": sites, "names": {x["id"]: x["name"] for x in sites},
             "stale_auto": round(3 * float(_app().cfg().schedule["interval_s"]) / 60),
+            "avail_effect": alerter.availability_effect(
+                {r["network"]: r["n"] for r in db.query(
+                    "SELECT l.network, count(*) AS n FROM lines l JOIN sites x ON x.id = l.site_id "
+                    "WHERE l.enabled AND x.enabled AND l.network <> '' GROUP BY l.network")},
+                float(alerter.load_settings(s)["alert_avail_hours"]), float(_app().cfg().schedule["interval_s"])),
             "default_start": now.astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M"),
             "default_end": (now + dt.timedelta(hours=2)).astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M")}
 
