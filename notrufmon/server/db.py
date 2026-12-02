@@ -20,6 +20,9 @@ GRAFANA_GRANTS = {
     "sites": ("id", "name", "region", "enabled", "created_at", "updated_at"),
     "lines": ("id", "site_id", "position", "label", "kind", "network", "cli", "target", "enabled",
               "register", "gsm_port", "created_at"),
+    "alert_state": None,
+    "alert_log": None,
+    "maintenance": None,
 }
 
 

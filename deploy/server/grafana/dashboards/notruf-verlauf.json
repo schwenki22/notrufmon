@@ -1,7 +1,43 @@
 {
+  "annotations": {
+    "list": [
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "name": "Wartung",
+        "target": {
+          "refId": "Anno",
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT start_at AS time, end_at AS timeend, 'Wartung: ' || coalesce(nullif(note, ''), '–') || ' (' || coalesce(site_id, 'alle Standorte') || ', ' || coalesce(network, 'alle Netze') || ')' AS text, 'Wartung' AS tags FROM maintenance WHERE start_at < $__timeTo() AND end_at > $__timeFrom()"
+        }
+      },
+      {
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "name": "Alarme",
+        "target": {
+          "refId": "Anno",
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT time, text, CASE kind WHEN 'alarm' THEN 'Alarm' ELSE 'Behoben' END AS tags FROM alert_log WHERE $__timeFilter(time) AND kind IN ('alarm', 'ok')"
+        }
+      }
+    ]
+  },
   "uid": "notruf-verlauf",
   "title": "Notruf 112 – Verlauf",
-  "description": "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf",
+  "description": "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf; Wartungen und Alarme als Markierung",
   "tags": [
     "notruf",
     "112"

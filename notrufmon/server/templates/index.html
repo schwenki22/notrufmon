@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Standorte</h1>
+{% if alarms %}<div class="card err"><b>Offene Störungen ({{ alarms|length }})</b>
+<ul>{% for a in alarms %}<li>{{ a.title or a.key }}: {{ a.detail }} <span class="muted">seit {{ a.since|lt }}</span></li>{% endfor %}</ul>
+<a href="/admin/alerting">Alarmierung &amp; Wartung</a></div>{% endif %}
 <div class="card scroll">
 {% if not items %}<p>Noch keine Standorte. <a href="/admin/sites/new">Ersten Standort anlegen</a></p>{% else %}
 <table>

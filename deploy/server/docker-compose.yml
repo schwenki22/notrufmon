@@ -37,6 +37,22 @@ services:
     volumes:
       - ./config.yaml:/etc/notrufmon/config.yaml:ro
 
+  alerter:
+    # e-mail alarms (web UI: Alarmierung). Own process: notices when the app itself stops
+    # delivering results ("Prüfsystem: keine Testergebnisse").
+    image: notrufmon-server:latest
+    network_mode: host
+    restart: unless-stopped
+    depends_on: {db: {condition: service_healthy}, app: {condition: service_started}}
+    command: ["python", "-m", "notrufmon.server.alerter"]
+    environment:
+      TZ: ${TZ:-Europe/Luxembourg}
+      NOTRUFMON_CONFIG: /etc/notrufmon/config.yaml
+      NOTRUFMON_DSN: postgresql://notrufmon:${DB_PASSWORD}@127.0.0.1:5433/notrufmon
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - ./config.yaml:/etc/notrufmon/config.yaml:ro
+
   grafana:
     # dashboards (Lagebild, Verlauf); reads the database as grafana_ro (read-only, no passwords)
     # Login: Caddy Basic-Auth hands the user name over (auth proxy); WEB_USER is Grafana admin.

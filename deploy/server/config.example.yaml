@@ -18,6 +18,16 @@ schedule:
   window_s: 90               # the redirected call must arrive within this time
   grace_s: 120
 
+# Alarms: recipients, thresholds and usually the mail server are set in the web UI
+# (Alarmierung). A mail server here is only the fallback; its password goes into .env (SMTP_PASSWORD).
+# alerting:
+#   smtp:
+#     host: mail.example.net
+#     port: 587
+#     starttls: true
+#     username: notruf@example.net
+#     from: "Notruf-Monitor <notruf@example.net>"
+
 country_code: "352"
 
 web:

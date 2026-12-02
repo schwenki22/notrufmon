@@ -36,6 +36,29 @@ Dashboards (Grafana): `https://<domain>/grafana/`, mit derselben Anmeldung
 Der Server ist eine eigene Instanz, unabhängig von voipmon: eigene VM, eigene Datenbank,
 eigenes Grafana.
 
+## Alarmierung
+
+Eigener Dienst `alerter` im Compose. Einstellungen in der Weboberfläche unter
+**Alarmierung**: Empfänger, Schwellwerte, Mailserver (mit „Testmail senden“ prüfen),
+Wartungsfenster. Firewall: ausgehend TCP 587, 465 oder 25 zum Mailserver.
+
+| Meldung | Auslöser (Standard) | Art |
+|---|---|---|
+| Leitung gestört | 2 Tests in Folge nicht OK („Probe gestört“ zählt nicht) | Notruf 112 |
+| Netzstörung | dasselbe Netz an ≥ 2 Standorten gestört – eine Meldung statt vieler | Notruf 112 |
+| Verfügbarkeit | Netz über 24 h unter 99 % (ab 20 Tests) | Notruf 112 |
+| Messung gestört | 2 Tests in Folge „Probe gestört“ | Technik |
+| Probe offline | 15 min ohne Lebenszeichen | Technik |
+| Probe ohne Testergebnisse | Probe online, aber kein Test seit 3 Prüfintervallen | Technik |
+| Prüfsystem | gar keine Testergebnisse mehr (Server, Terminierung, alle Probes) | Technik |
+| Erinnerung | Störung länger offen als eingestellt → zweiter Empfängerkreis (aus) | |
+
+- Zu jeder Störung kommt eine Mail, wenn sie behoben ist, mit der Dauer.
+- Was im selben Moment passiert, kommt in **einer** Mail.
+- Wartungsfenster für alle, einen Standort und/oder ein Netz: In dieser Zeit wird nicht
+  alarmiert; besteht die Störung danach fort, kommt der Alarm sofort.
+- Ohne Mailserver erscheinen die Störungen nur in der Weboberfläche und im Lagebild.
+
 ## Dashboards (Grafana)
 
 Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über Caddy).

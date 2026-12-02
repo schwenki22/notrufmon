@@ -36,6 +36,8 @@ DEFAULTS = {
         "window_s": 90,               # a call must arrive within this time after the announcement
         "grace_s": 120,
     },
+    "alerting": {"smtp": {"host": None, "port": None, "ssl": False, "starttls": True, "username": None,
+                          "password": None, "from": None, "ca_file": None}},
     "country_code": "352",
     "web": {"public_url": None, "timezone": "Europe/Luxembourg"},
 }
@@ -52,6 +54,7 @@ class Config:
         self.schedule = c["schedule"]
         self.country_code = str(c["country_code"])
         self.web = c["web"]
+        self.alerting = c["alerting"]
 
     @classmethod
     def load(cls, path: str | None = None) -> "Config":

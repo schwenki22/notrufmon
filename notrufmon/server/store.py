@@ -163,6 +163,19 @@ class Store:
             return rows[0]
         return None
 
+    # settings (web UI) ---------------------------------------------------------
+    def get_setting(self, key: str) -> str | None:
+        rows = self.db.query("SELECT value FROM settings WHERE key = %s", (key,))
+        return rows[0]["value"] if rows else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO settings (key, value) VALUES (%s, %s) "
+                        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (key, value))
+
+    def networks(self) -> list[str]:
+        return [r["network"] for r in self.db.query(
+            "SELECT DISTINCT network FROM lines WHERE network <> '' ORDER BY network")]
+
     def _touch(self, sid: str) -> None:
         self.db.execute("UPDATE sites SET updated_at = now() WHERE id = %s", (sid,))
 
