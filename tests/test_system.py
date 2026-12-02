@@ -17,7 +17,7 @@ import yaml
 psycopg = pytest.importorskip("psycopg")
 uvicorn = pytest.importorskip("uvicorn")
 
-DSN = os.environ.get("NOTRUFMON_TEST_DSN", "postgresql://voipmon:voipmon@127.0.0.1:5432/notrufmon_test")
+DSN = os.environ.get("NOTRUFMON_TEST_DSN", "postgresql://notrufmon:notrufmon@127.0.0.1:5432/notrufmon_test")
 TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings"]
 
 
@@ -155,3 +155,41 @@ def test_admin_requires_same_origin(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req)
     assert e.value.code == 403
+
+
+def test_gateway_config_and_gsm_result(server):
+    base, appmod = server
+    s = appmod.store()
+    _post(base, "/admin/sites/ettelbruck", {"name": "Ettelbruck", "region": "Nord", "enabled": "1",
+                                            "gw_host": "192.168.5.150", "gw_api_port": "5038",
+                                            "gw_api_user": "api", "gw_api_password": "geheim"})
+    _post(base, "/admin/sites/ettelbruck/lines/new", {
+        "label": "POST Mobil", "kind": "mobile", "network": "POST", "cli": "+352 621 000 000", "target": "112",
+        "sip_domain": "192.168.5.150", "username": "post", "gsm_port": "1", "enabled": "1"})
+    _post(base, "/admin/sites/ettelbruck", {"name": "Ettelbruck", "gw_api_password": ""})   # keeps the password
+    cfg = s.probe_config(s.site("ettelbruck"), {"interval_s": 900, "call_s": 15, "gap_s": 30})
+    assert cfg["gateway"] == {"host": "192.168.5.150", "port": 5038, "user": "api", "password": "geheim"}
+    mob = [ln for ln in cfg["lines"] if ln["label"] == "POST Mobil"][0]
+    voip = [ln for ln in cfg["lines"] if ln["label"] == "VoIP Test"][0]
+    assert mob["gsm_port"] == 1 and voip["gsm_port"] is None
+
+    import uuid
+    from notrufmon.server.results import classify
+    tid = str(uuid.uuid4())
+    probe = {"success": False, "error": "GSM-Port 1 nicht bereit: Down",
+             "gsm": {"port": 1, "up": False, "network": "POST", "signal_dbm": -81}}
+    s.save_test({"id": tid, "line_id": mob["id"], "expected_cli": mob["cli"], "announced_at": time.time(),
+                 "probe": probe, "call_in": None, "result": classify(mob["cli"], probe, None, True)},
+                "ettelbruck", {"label": "POST Mobil", "kind": "mobile", "network": "POST"})
+    row = [r for r in s.recent_tests("ettelbruck", 50) if str(r["id"]) == tid][0]
+    assert row["result"] == "probe_error" and row["gsm_network"] == "POST" and row["gsm_signal_dbm"] == -81
+
+    s.save_health("ettelbruck", "127.0.0.1", {"version": "t", "lines": [
+        {"id": mob["id"], "ok": None, "gsm": {"port": 1, "up": True, "registered": True, "network": "POST",
+                                               "signal_dbm": -71, "csq": 21}}]})
+    page = _get(base, "/admin/sites/ettelbruck")
+    assert "-71 dBm" in page and "192.168.5.150" in page and "geheim" not in page
+    _post(base, f"/admin/lines/{mob['id']}", {**{k: v for k, v in mob.items() if isinstance(v, str)},
+                                               "sip_domain": "192.168.5.150", "username": "post",
+                                               "kind": "mobile", "gsm_port": "", "enabled": "1"})
+    assert s.line(mob["id"])["gsm_port"] is None                    # clearing the port works
