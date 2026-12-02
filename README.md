@@ -22,7 +22,6 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Alarmierung per Mail: Leitung, Netzstörung, Verfügbarkeit, Technik; Wartungsfenster, Erinnerung (`notrufmon/server/alerter.py`) | fertig, getestet (ohne echten Mailserver) |
 | Verfügbarkeitsberichte je Netz, Standort, Zeitraum: Seite, PDF, CSV, Monatsbericht per Mail (`notrufmon/server/reports.py`) | fertig, getestet |
 | Fernwartung der Probes per WireGuard (`server/wgsync.py`, `probe/wgenroll.py`) | fertig, Tunnel mit wireguard-go Ende zu Ende getestet |
-| SMS-Alarm über das Gateway | geplant (wenn das TG200 da ist) |
 
 Installation: [docs/INSTALLATION.md](docs/INSTALLATION.md)
 
