@@ -19,14 +19,16 @@ cd /opt/notrufmon/deploy/server && cp .env.example .env && cp config.example.yam
   Alle Passwörter lang und zufällig, z. B. `openssl rand -hex 24`.
 - `config.yaml`: unter `termination:` die Adresse(n), von denen die umgeleiteten
   Anrufe kommen (`peer`, `allowed_sources`), dazu Prüfintervall und Gesprächsdauer.
+- `config.yaml`: für die Fernwartung den Abschnitt `wireguard:` einkommentieren und
+  `endpoint` auf den öffentlichen Namen des Servers mit Port setzen (siehe unten).
 - Zertifikat als `certs/fullchain.pem` und `certs/privkey.pem`.
 
 ```bash
 sudo chgrp 991 config.yaml && chmod 640 config.yaml && docker compose up -d --build
 ```
 
-Firewall der VM: TCP 443 (Probes, Browser); von den `allowed_sources` UDP 5060
-(SIP) und UDP 21000–21999 (RTP). Die Datenbank lauscht nur auf 127.0.0.1:5433
+Firewall der VM: TCP 443 (Probes, Browser); UDP 51820 (WireGuard, von den Probes);
+von den `allowed_sources` UDP 5060 (SIP) und UDP 21000–21999 (RTP). Die Datenbank lauscht nur auf 127.0.0.1:5433
 (nicht 5432, damit sie mit keiner anderen PostgreSQL-Instanz auf der VM kollidiert).
 Der Server ist eigenständig und braucht keine weitere Software.
 
@@ -165,6 +167,46 @@ journalctl -u notrufmon-probe -f
 Die Probe holt Leitungen und Zeitplan vom Server, kündigt jeden Test an, ruft an
 und meldet das Ergebnis. Ohne Verbindung zum Server ruft sie **nicht** an – ein
 Anruf zur 112, den das Prüfsystem nicht auswerten kann, würde nur belasten.
+
+`install.sh` richtet auch den **WireGuard-Tunnel** zur Fernwartung ein (installiert
+`wireguard-tools`, meldet die Probe am Server an, startet `wg-quick@wg-notruf`).
+Ohne Tunnel: `--no-wireguard` anhängen. Am Standort sind nur ausgehende Verbindungen
+nötig (TCP 443 und UDP 51820 zum Server).
+
+Update: `cd ~/notrufmon && git pull && sudo deploy/probe/install.sh` (Konfiguration und
+Tunnel bleiben erhalten).
+
+## Fernwartung der Probes (WireGuard)
+
+Jede Probe baut einen Tunnel zum Server auf und hat darin eine feste Adresse
+(`10.112.0.2`, `.3`, …). Sie steht in der Weboberfläche beim Standort, zusammen mit
+der letzten Verbindung. Durch den Tunnel läuft **nur** der Verkehr zur Adresse des
+Servers (`10.112.0.1`); die Testanrufe nehmen weiter den normalen Weg des Standorts,
+die Messung wird also nicht verfälscht.
+
+Vom Server aus:
+
+```bash
+ssh BENUTZER@10.112.0.2
+```
+
+Vom eigenen Rechner über den Server als Sprungpunkt:
+
+```bash
+ssh -J BENUTZER@notruf.example.net BENUTZER@10.112.0.2
+```
+
+Weboberfläche des Yeastar-Gateways am Standort (hier `192.168.5.150`) über die Probe,
+danach im Browser `https://localhost:8443`:
+
+```bash
+ssh -J BENUTZER@notruf.example.net -L 8443:192.168.5.150:443 BENUTZER@10.112.0.2
+```
+
+Tunnel neu einrichten (z. B. nach Neuinstallation des Pi oder Umzug an einen anderen
+Standort): beim Standort *Tunnel zurücksetzen*, dann auf dem Pi
+`sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew`. Die Adresse bleibt beim
+Standort, solange er nicht zurückgesetzt wird.
 
 ## Ergebnisse
 

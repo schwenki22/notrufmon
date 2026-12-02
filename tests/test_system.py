@@ -44,6 +44,7 @@ def server(tmp_path_factory):
         "termination": {"listen_port": 0, "peer": "127.0.0.1", "rtp_port_min": 34000, "rtp_port_max": 34099,
                         "answer_delay_s": 0.05},
         "schedule": {"interval_s": 600, "call_s": 3, "gap_s": 0, "window_s": 15, "grace_s": 5},
+        "wireguard": {"endpoint": "notruf.test:51820"},
     }))
     os.environ["NOTRUFMON_CONFIG"] = str(cfgp)
     os.environ.pop("NOTRUFMON_DSN", None)
@@ -247,3 +248,35 @@ def test_report_pages(server):
     with pytest.raises(urllib.error.HTTPError) as e:
         _get(base, "/admin/reports?first=2026-12-05&last=2026-12-01")
     assert e.value.code == 400
+
+
+def test_wireguard_enrolment_api(server):
+    import base64
+    import os
+    base, appmod = server
+    page = _post(base, "/admin/sites/new", {"id": "remich", "name": "Remich"})
+    token = re.search(r"<pre>([0-9a-f]{48})</pre>", page).group(1)
+
+    def enrol(key, tok=token):
+        req = urllib.request.Request(base + "/api/v1/probe/wireguard", method="POST",
+                                     data=json.dumps({"public_key": key}).encode(),
+                                     headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    key = base64.b64encode(os.urandom(32)).decode()
+    appmod.db().execute("DELETE FROM settings WHERE key = 'wg_server_public_key'")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        enrol(key)
+    assert e.value.code == 503                                      # hub not started yet
+    appmod.store().set_setting("wg_server_public_key", "SERVERPUB=")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        enrol("kaputt")
+    assert e.value.code == 400
+    info = enrol(key)
+    assert info["address"].startswith("10.112.0.") and info["allowed_ips"] == "10.112.0.1/32"
+    assert info["endpoint"] == "notruf.test:51820" and info["server_public_key"] == "SERVERPUB="
+    addr = info["address"].split("/")[0]
+    page = _get(base, "/admin/sites/remich")
+    assert "Fernwartung (WireGuard)" in page and addr in page and "noch nie verbunden" in page
+    _post(base, "/admin/sites/remich/wireguard/reset", {})
+    assert appmod.store().site("remich")["wg_address"] is None
