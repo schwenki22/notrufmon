@@ -59,6 +59,24 @@ Wartungsfenster. Firewall: ausgehend TCP 587, 465 oder 25 zum Mailserver.
   alarmiert; besteht die Störung danach fort, kommt der Alarm sofort.
 - Ohne Mailserver erscheinen die Störungen nur in der Weboberfläche und im Lagebild.
 
+## Verfügbarkeitsberichte
+
+Weboberfläche → **Berichte**: Zeitraum frei wählbar (Vorgaben: letzter Monat, dieser
+Monat, letzte 7 Tage), Filter nach Standort und Netz. Als Seite, als **PDF** (für die
+Leitstelle und als Nachweis gegenüber den Netzbetreibern) und als **CSV** mit allen
+Testanrufen (Semikolon, öffnet direkt in Excel).
+
+Inhalt: Verfügbarkeit je Netz und je Standort und Netz, jeweils gesamt und **ohne
+Wartungsfenster**; Ausfälle mit Beginn, Ende, Dauer, Ursache und ob sie in eine Wartung
+fielen; Einzelausfälle; Wartungsfenster; Störungen der Messtechnik; gemeldete Alarme.
+
+- Verfügbarkeit = OK / gezählte Testanrufe; „Probe gestört“ zählt nicht.
+- Ausfall = so viele Testanrufe einer Leitung in Folge nicht OK, wie unter Alarmierung
+  eingestellt (Standard 2), vom ersten fehlgeschlagenen bis zum nächsten erfolgreichen
+  Testanruf. Berechnet aus den Testergebnissen, unabhängig davon, ob alarmiert wurde.
+- **Monatsbericht per Mail:** unter Alarmierung „Monatsbericht an“ eintragen; am
+  Monatsanfang kommt das PDF des Vormonats.
+
 ## Dashboards (Grafana)
 
 Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über Caddy).

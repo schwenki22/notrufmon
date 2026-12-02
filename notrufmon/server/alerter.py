@@ -65,7 +65,9 @@ SETTINGS = {  # key: (default, label, help)
     "alert_stale_min": ("0", "Keine Testergebnisse nach (min)", "0 = automatisch: dreimal das Prüfintervall"),
     "alert_escalate_to": ("", "Erinnerung an", "zweiter Empfängerkreis, leer = keine Erinnerung"),
     "alert_escalate_min": ("0", "Erinnerung nach (min)", "Störung so lange offen → eine Erinnerung; 0 = aus"),
+    "report_to": ("", "Monatsbericht an", "PDF des Vormonats am Monatsanfang; leer = kein Versand"),
 }
+OPTIONAL_ADDRESSES = ("alert_to", "alert_escalate_to", "report_to")
 MIN_AVAIL_TESTS = 20                     # fewer counted tests in the window: no availability alarm
 
 SMTP_KEYS = ("smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "smtp_from")
@@ -117,7 +119,7 @@ def load_settings(store: Store) -> dict:
     out = {}
     for k, (default, _, _) in SETTINGS.items():
         v = store.get_setting(k)
-        out[k] = default if v is None or (v == "" and k not in ("alert_to", "alert_escalate_to")) else v
+        out[k] = default if v is None or (v == "" and k not in OPTIONAL_ADDRESSES) else v
     return out
 
 
@@ -133,7 +135,8 @@ def parse_settings(form: dict) -> dict:
     """Validate the web form; raises ValueError with a German message."""
     out = {"alert_enabled": "1" if form.get("alert_enabled") == "1" else "0",
            "alert_to": _addresses(form.get("alert_to"), "Empfänger"),
-           "alert_escalate_to": _addresses(form.get("alert_escalate_to"), "Erinnerung an")}
+           "alert_escalate_to": _addresses(form.get("alert_escalate_to"), "Erinnerung an"),
+           "report_to": _addresses(form.get("report_to"), "Monatsbericht an")}
     for k, lo, hi, typ in (("alert_fail_tests", 1, 20, int), ("alert_fail_min", 0, 1440, int),
                            ("alert_network_sites", 2, 100, int), ("alert_avail_pct", 0, 100, float),
                            ("alert_avail_hours", 1, 24 * 31, int), ("alert_offline_min", 5, 1440, int),
@@ -272,7 +275,9 @@ def smtp_ready(smtp: dict) -> bool:
     return bool(smtp.get("host") and smtp.get("from"))
 
 
-def send_mail(smtp: dict, to: list[str], subject: str, body: str) -> None:
+def send_mail(smtp: dict, to: list[str], subject: str, body: str,
+              attachments: list[tuple[str, bytes, str]] | None = None) -> None:
+    """attachments: (file name, content, "type/subtype")"""
     s = smtp
     if not smtp_ready(s):
         raise RuntimeError("Mailserver nicht eingerichtet (Weboberfläche → Alarmierung → Mailserver)")
@@ -283,6 +288,9 @@ def send_mail(smtp: dict, to: list[str], subject: str, body: str) -> None:
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=str(s["from"]).rsplit("@", 1)[-1].strip("> ") or None)
     msg.set_content(body)
+    for name, data, mime in attachments or []:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
     port = int(s.get("port") or (465 if s.get("ssl") else 587))
     ctx = ssl.create_default_context(cafile=s.get("ca_file") or None)
     conn = smtplib.SMTP_SSL(s["host"], port, timeout=20, context=ctx) if s.get("ssl") else \
@@ -475,7 +483,47 @@ class Alerter:
                 changes += 1
         changes += self._escalate(now, s)
         self.flush(s)
+        self.monthly_report(now, s)
         return changes
+
+    def monthly_report(self, now: dt.datetime, s: dict) -> bool | None:
+        """PDF of the previous month to report_to, once per month (also after a restart or a
+        failed attempt: the month is only marked as sent when the mail went out)."""
+        from . import reports
+        to = recipients(s["report_to"])
+        if not to:
+            return None
+        y, m = reports.previous_month(now.astimezone(self.tz))
+        month_id = f"{y:04d}-{m:02d}"
+        if self.store.get_setting("report_sent_month") == month_id:
+            return None
+        smtp = smtp_settings(self.cfg, self.store)
+        if not smtp_ready(smtp):
+            return False
+        period = reports.Period.month(y, m, self.tz)
+        rep = reports.build(self.db, period, fail_tests=int(float(s["alert_fail_tests"])), now=now)
+        if not rep["total"]["n"]:                  # nothing measured that month (e.g. before installation)
+            self.store.set_setting("report_sent_month", month_id)
+            return None
+        tot = rep["total"]
+        lines = [f"Verfügbarkeitsbericht Notruf 112 – {period.label}", "",
+                 f"Gesamtverfügbarkeit: {reports._fmt_pct(tot['pct'])} ({tot['ok']} von {tot['counted']} "
+                 f"gezählten Testanrufen OK), ohne Wartungsfenster {reports._fmt_pct(tot['pct_nm'])}", ""]
+        lines += [f"  {r['network'] or '–'}: {reports._fmt_pct(r['pct'])} ({r['outages']} Ausfälle)"
+                  for r in rep["by_network"]]
+        url = (self.cfg.web.get("public_url") or "").rstrip("/")
+        lines += ["", "Einzelheiten im angehängten PDF" + (f" und unter {url}/admin/reports" if url else "") + ".", "",
+                  "Gesendet von notrufmon (Verfügbarkeitsüberwachung Notruf 112)."]
+        try:
+            pdf = reports.render_pdf(rep, self.tz)
+            self.send(smtp, to, f"{PREFIX} Verfügbarkeitsbericht {period.label}", "\n".join(lines) + "\n",
+                      [(reports.filename(rep, "pdf"), pdf, "application/pdf")])
+        except Exception as e:
+            log.error("monthly report %s not sent (retry next run): %s", month_id, e)
+            return False
+        self.store.set_setting("report_sent_month", month_id)
+        log.info("monthly report %s sent to %s", month_id, ", ".join(to))
+        return True
 
     def _escalate(self, now: dt.datetime, s: dict) -> int:
         minutes = float(s["alert_escalate_min"])

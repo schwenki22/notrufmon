@@ -6,11 +6,11 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import pathlib
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import __version__
@@ -44,6 +44,7 @@ def _lt(ts, fmt: str = "%d.%m. %H:%M") -> str:
 _env.filters["lt"] = _lt
 _env.globals["CLASSES"] = CLASSES
 _env.globals["res_css"] = lambda r: RES_CSS.get(r, "res-bad")
+_env.globals["pct_css"] = lambda v: "muted" if v is None else ("ok" if v >= 99.9 else ("warn" if v >= 99 else "bad"))
 
 
 def _render(name: str, **ctx) -> HTMLResponse:
@@ -347,3 +348,74 @@ async def maintenance_delete(request: Request, wid: int):
     _check_origin(request)
     await run_in_threadpool(alerter.delete_window, _app().db(), wid)
     return _redirect("/alerting", msg="Wartungsfenster gelöscht.")
+
+
+# ----------------------------------------------------------------------------- reports
+def _report_args(first: str, last: str, preset: str, site: str, network: str):
+    from . import reports
+    tz = local_tz()
+    today = dt.datetime.now(tz).date()
+    if first or last:
+        try:
+            p = reports.Period.days(dt.date.fromisoformat(first or last), dt.date.fromisoformat(last or first), tz)
+        except ValueError as e:
+            raise HTTPException(400, str(e) if "Ende" in str(e) or "400" in str(e) else "ungültiges Datum") from None
+    elif preset == "this_month":
+        p = reports.Period.days(today.replace(day=1), today, tz)
+        p.label = f"{reports.MONTHS[today.month - 1]} {today.year} (bis heute)"
+    elif preset == "7d":
+        p = reports.Period.days(today - dt.timedelta(days=6), today, tz)
+    else:                                          # default: the last full month
+        p = reports.Period.month(*reports.previous_month(dt.datetime.now(tz)), tz)
+    return p, (site or None), (network or None)
+
+
+def _fail_tests() -> int:
+    from .alerter import load_settings
+    try:
+        return int(float(load_settings(_app().store())["alert_fail_tests"]))
+    except Exception:
+        return 2
+
+
+@router.get("/reports", response_class=HTMLResponse)
+async def reports_page(first: str = "", last: str = "", preset: str = "", site: str = "",
+                       network: str = "") -> HTMLResponse:
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+
+    def load():
+        s = _app().store()
+        return reports.build(_app().db(), p, site_v, net_v, _fail_tests()), s.sites(), s.networks()
+    rep, sites, networks = await run_in_threadpool(load)
+    q = urlencode({"first": p.start.date().isoformat(),
+                   "last": (p.end - dt.timedelta(seconds=1)).astimezone(local_tz()).date().isoformat(),
+                   "site": site_v or "", "network": net_v or ""})
+    return _render("report.html", rep=rep, sites=sites, networks=networks, q=q, sel_site=site_v or "",
+                   sel_net=net_v or "", fmt_pct=reports._fmt_pct, dur=reports.duration_text,
+                   fail_classes=reports.FAIL_CLASSES, last_day=(p.end - dt.timedelta(seconds=1)).date())
+
+
+@router.get("/reports/pdf")
+async def reports_pdf(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+
+    def make():
+        rep = reports.build(_app().db(), p, site_v, net_v, _fail_tests())
+        name = (_app().store().site(site_v) or {}).get("name") if site_v else None
+        return reports.render_pdf(rep, local_tz(), name), reports.filename(rep, "pdf")
+    pdf, fname = await run_in_threadpool(make)
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.get("/reports/csv")
+async def reports_csv(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+    text = await run_in_threadpool(reports.tests_csv, _app().db(), p, local_tz(), site_v, net_v)
+    fname = reports.filename({"period": p, "site": site_v, "network": net_v}, "csv").replace("verfuegbarkeit",
+                                                                                              "testanrufe")
+    return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
