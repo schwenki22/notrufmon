@@ -14,7 +14,9 @@ git clone git@github.com:schwenki22/notrufmon.git /opt/notrufmon
 cd /opt/notrufmon/deploy/server && cp .env.example .env && cp config.example.yaml config.yaml
 ```
 
-- `.env`: Domain, Datenbank-Passwort, Benutzer und Passwort-Hash für die Weboberfläche.
+- `.env`: Domain, Datenbank-Passwort, Benutzer und Passwort-Hash für die Weboberfläche,
+  zwei Passwörter für Grafana (Datenbank-Zugang nur lesend, internes Admin-Passwort).
+  Alle Passwörter lang und zufällig, z. B. `openssl rand -hex 24`.
 - `config.yaml`: unter `termination:` die Adresse(n), von denen die umgeleiteten
   Anrufe kommen (`peer`, `allowed_sources`), dazu Prüfintervall und Gesprächsdauer.
 - Zertifikat als `certs/fullchain.pem` und `certs/privkey.pem`.
@@ -29,6 +31,27 @@ Firewall der VM: TCP 443 (Probes, Browser); von den `allowed_sources` UDP 5060
 Der Server ist eigenständig und braucht keine weitere Software.
 
 Weboberfläche: `https://<domain>/admin/`
+Dashboards (Grafana): `https://<domain>/grafana/`, mit derselben Anmeldung
+
+Der Server ist eine eigene Instanz, unabhängig von voipmon: eigene VM, eigene Datenbank,
+eigenes Grafana.
+
+## Dashboards (Grafana)
+
+Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über Caddy).
+
+- **Anmeldung:** dieselbe wie für die Weboberfläche. Caddy gibt den Benutzernamen an
+  Grafana weiter; `WEB_USER` ist dort Administrator, ein zweiter Login entfällt.
+- **Datenbank:** Grafana liest mit dem Benutzer `grafana_ro`. Die App legt ihn bei jedem
+  Start an bzw. setzt sein Passwort aus `GRAFANA_DB_PASSWORD`. Er darf nur lesen und sieht
+  keine SIP-Passwörter, kein API-Passwort des Gateways und keine Probe-Tokens.
+- **Dashboards:** „Notruf 112 – Lagebild“ (Startseite: Verfügbarkeit je Netz, Zustand je
+  Leitung, Probes, Fehlschläge) und „Notruf 112 – Verlauf“ (Verfügbarkeit je Netz und
+  Standort, Ergebnisse, Tabelle je Standort und Netz, Aufbauzeit, Signal). Filter nach Netz
+  und Standort.
+- **Änderungen** an den Dashboards nicht in Grafana speichern (wird nicht übernommen),
+  sondern in `deploy/server/grafana/make_dashboards.py` und danach
+  `python3 deploy/server/grafana/make_dashboards.py` ausführen.
 
 ## Standort und Leitungen anlegen
 
