@@ -1,0 +1,19 @@
+# notrufmon database, read-only login (created by the app at start, see NOTRUFMON_GRAFANA_DB_PASSWORD)
+apiVersion: 1
+datasources:
+  - name: notrufmon
+    uid: notrufmon-pg
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: 127.0.0.1:5433
+    user: grafana_ro
+    isDefault: true
+    editable: false
+    jsonData:
+      database: notrufmon
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

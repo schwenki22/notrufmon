@@ -46,6 +46,8 @@ class Config:
         self.raw = data
         c = _merge(DEFAULTS, data)
         self.dsn = os.environ.get("NOTRUFMON_DSN") or c["database"]["dsn"]
+        # password of the read-only database login for Grafana; unset = no Grafana login
+        self.grafana_db_password = os.environ.get("NOTRUFMON_GRAFANA_DB_PASSWORD") or None
         self.termination = c["termination"]
         self.schedule = c["schedule"]
         self.country_code = str(c["country_code"])

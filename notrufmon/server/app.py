@@ -97,6 +97,12 @@ async def lifespan(_app: FastAPI):
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     c = cfg()
     await run_in_threadpool(store)
+    if c.grafana_db_password:
+        try:                                       # Grafana is secondary: never block the 112 tests
+            await run_in_threadpool(db().ensure_grafana_role, c.grafana_db_password)
+            log.info("read-only database login for Grafana is up to date")
+        except Exception as e:
+            log.error("could not set up the database login for Grafana: %s", e)
     sch, term = c.schedule, c.termination
     _state["registry"] = Registry(c.country_code, float(sch["window_s"]), float(sch["grace_s"]),
                                   on_result=_in_thread(_save_result), on_call=_in_thread(_save_call))
