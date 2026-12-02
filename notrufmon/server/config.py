@@ -36,6 +36,14 @@ DEFAULTS = {
         "window_s": 90,               # a call must arrive within this time after the announcement
         "grace_s": 120,
     },
+    "alerting": {"smtp": {"host": None, "port": None, "ssl": False, "starttls": True, "username": None,
+                          "password": None, "from": None, "ca_file": None}},
+    "wireguard": {
+        "endpoint": None,             # public name:port the probes connect to; None = no tunnel
+        "listen_port": 51820,
+        "network": "10.112.0.0/24",   # server .1, probes .2, .3, ...
+        "interface": "wg-notruf",
+    },
     "country_code": "352",
     "web": {"public_url": None, "timezone": "Europe/Luxembourg"},
 }
@@ -46,10 +54,15 @@ class Config:
         self.raw = data
         c = _merge(DEFAULTS, data)
         self.dsn = os.environ.get("NOTRUFMON_DSN") or c["database"]["dsn"]
+        # password of the read-only database login for Grafana; unset = no Grafana login
+        self.grafana_db_password = os.environ.get("NOTRUFMON_GRAFANA_DB_PASSWORD") or None
         self.termination = c["termination"]
         self.schedule = c["schedule"]
         self.country_code = str(c["country_code"])
         self.web = c["web"]
+        self.alerting = c["alerting"]
+        self.wireguard = c["wireguard"]
+        self.wireguard["enabled"] = bool(self.wireguard.get("endpoint"))
 
     @classmethod
     def load(cls, path: str | None = None) -> "Config":

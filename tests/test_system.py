@@ -18,7 +18,7 @@ psycopg = pytest.importorskip("psycopg")
 uvicorn = pytest.importorskip("uvicorn")
 
 DSN = os.environ.get("NOTRUFMON_TEST_DSN", "postgresql://notrufmon:notrufmon@127.0.0.1:5432/notrufmon_test")
-TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings"]
+TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings", "alert_state", "alert_log", "maintenance"]
 
 
 def _free_port() -> int:
@@ -44,6 +44,7 @@ def server(tmp_path_factory):
         "termination": {"listen_port": 0, "peer": "127.0.0.1", "rtp_port_min": 34000, "rtp_port_max": 34099,
                         "answer_delay_s": 0.05},
         "schedule": {"interval_s": 600, "call_s": 3, "gap_s": 0, "window_s": 15, "grace_s": 5},
+        "wireguard": {"endpoint": "notruf.test:51820"},
     }))
     os.environ["NOTRUFMON_CONFIG"] = str(cfgp)
     os.environ.pop("NOTRUFMON_DSN", None)
@@ -193,3 +194,89 @@ def test_gateway_config_and_gsm_result(server):
                                                "sip_domain": "192.168.5.150", "username": "post",
                                                "kind": "mobile", "gsm_port": "", "enabled": "1"})
     assert s.line(mob["id"])["gsm_port"] is None                    # clearing the port works
+
+
+def test_alerting_web_ui(server):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from notrufmon.server import alerter as al
+    base, appmod = server
+    s = appmod.store()
+    _post(base, "/admin/alerting", {"alert_enabled": "1", "alert_to": "leitstelle@test; noc@test",
+                                    "alert_fail_tests": "3", "alert_avail_pct": "98,5"})
+    v = al.load_settings(s)
+    assert v["alert_to"] == "leitstelle@test, noc@test" and v["alert_fail_tests"] == "3" and v["alert_avail_pct"] == "98.5"
+    page = _post(base, "/admin/alerting", {"alert_to": "kein-mail"})
+    assert "ungültige E-Mail-Adresse" in page
+    _post(base, "/admin/alerting/smtp", {"smtp_host": "smtp.leitstelle.lu", "smtp_security": "ssl",
+                                         "smtp_from": "notruf@leitstelle.lu", "smtp_username": "noc",
+                                         "smtp_password": "Mail-Geheim-1"})
+    smtp = al.smtp_settings(appmod.cfg(), s)
+    assert smtp["host"] == "smtp.leitstelle.lu" and smtp["port"] == 465 and smtp["password"] == "Mail-Geheim-1"
+    lux = dt.datetime.now(ZoneInfo("Europe/Luxembourg"))
+    _post(base, "/admin/maintenance/new", {"start": (lux - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                                          "end": (lux + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                                          "site_id": "ettelbruck", "network": "POST", "note": "Kernnetz"})
+    page = _get(base, "/admin/alerting")
+    assert "Kernnetz" in page and "läuft" in page and "smtp.leitstelle.lu" in page and "Mail-Geheim-1" not in page
+    wid = appmod.db().query("SELECT id FROM maintenance")[0]["id"]
+    _post(base, f"/admin/maintenance/{wid}/end", {})
+    assert "vorbei" in _get(base, "/admin/alerting")
+    _post(base, f"/admin/maintenance/{wid}/delete", {})
+    assert not appmod.db().query("SELECT id FROM maintenance")
+    appmod.db().execute("INSERT INTO alert_state (key, title, active, since, detail) "
+                        "VALUES ('line:999', 'Ettelbruck – POST Mobil', true, now(), '2 Tests in Folge nicht OK')")
+    index = _get(base, "/admin/")
+    assert "Offene Störungen (1)" in index and "Ettelbruck – POST Mobil" in index
+    page = _get(base, "/admin/alerting")
+    assert "macht ein Fehlschlag aus" in page and "Verfügbarkeit: mindestens Tests" in page
+
+
+def test_report_pages(server):
+    base, appmod = server
+    page = _get(base, "/admin/reports?preset=this_month")
+    assert "Verfügbarkeitsbericht" in page and "Je Netz" in page and "VoIP A" in page and "Ausfälle" in page
+    assert "/admin/reports/pdf?" in page
+    with urllib.request.urlopen(base + "/admin/reports/pdf?preset=this_month", timeout=30) as r:
+        assert r.headers["Content-Type"] == "application/pdf" and r.read(4) == b"%PDF"
+        assert "notruf112-verfuegbarkeit-" in r.headers["Content-Disposition"]
+    with urllib.request.urlopen(base + "/admin/reports/csv?preset=7d&network=VoIP+A", timeout=30) as r:
+        text = r.read().decode("utf-8-sig")
+        assert text.startswith("Zeit;Standort;") and "VoIP Test" in text and "testanrufe" in \
+            r.headers["Content-Disposition"]
+    assert "Gesamtverfügbarkeit" in _get(base, "/admin/reports")                 # last month (empty) works too
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _get(base, "/admin/reports?first=2026-12-05&last=2026-12-01")
+    assert e.value.code == 400
+
+
+def test_wireguard_enrolment_api(server):
+    import base64
+    import os
+    base, appmod = server
+    page = _post(base, "/admin/sites/new", {"id": "remich", "name": "Remich"})
+    token = re.search(r"<pre>([0-9a-f]{48})</pre>", page).group(1)
+
+    def enrol(key, tok=token):
+        req = urllib.request.Request(base + "/api/v1/probe/wireguard", method="POST",
+                                     data=json.dumps({"public_key": key}).encode(),
+                                     headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    key = base64.b64encode(os.urandom(32)).decode()
+    appmod.db().execute("DELETE FROM settings WHERE key = 'wg_server_public_key'")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        enrol(key)
+    assert e.value.code == 503                                      # hub not started yet
+    appmod.store().set_setting("wg_server_public_key", "SERVERPUB=")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        enrol("kaputt")
+    assert e.value.code == 400
+    info = enrol(key)
+    assert info["address"].startswith("10.112.0.") and info["allowed_ips"] == "10.112.0.1/32"
+    assert info["endpoint"] == "notruf.test:51820" and info["server_public_key"] == "SERVERPUB="
+    addr = info["address"].split("/")[0]
+    page = _get(base, "/admin/sites/remich")
+    assert "Fernwartung (WireGuard)" in page and addr in page and "noch nie verbunden" in page
+    _post(base, "/admin/sites/remich/wireguard/reset", {})
+    assert appmod.store().site("remich")["wg_address"] is None

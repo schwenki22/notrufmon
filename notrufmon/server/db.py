@@ -11,6 +11,19 @@ import psycopg
 
 log = logging.getLogger("notrufmon.db")
 SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
+GRAFANA_ROLE = "grafana_ro"
+# what Grafana may read; None = whole table. Never passwords or token hashes.
+GRAFANA_GRANTS = {
+    "tests": None,
+    "calls_in": None,
+    "probe_health": None,
+    "sites": ("id", "name", "region", "enabled", "created_at", "updated_at"),
+    "lines": ("id", "site_id", "position", "label", "kind", "network", "cli", "target", "enabled",
+              "register", "gsm_port", "created_at"),
+    "alert_state": None,
+    "alert_log": None,
+    "maintenance": None,
+}
 
 
 def _ts(v) -> dt.datetime:
@@ -66,5 +79,41 @@ class Database:
                         raise
         return []
 
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None and not self._conn.closed:
+                self._conn.close()
+            self._conn = None
+
     def ensure_schema(self) -> None:
         self.execute(SCHEMA.read_text())
+
+    def ensure_grafana_role(self, password: str) -> None:
+        """Read-only login for Grafana. Column-level grants: SIP passwords, the gateway's
+        API password and the probe token hashes stay invisible. Applied at every start,
+        so a new password in .env or a new column takes effect after a restart."""
+        from psycopg import sql
+        role = sql.Identifier(GRAFANA_ROLE)
+        stmts = [sql.SQL("SELECT pg_advisory_xact_lock(911113)")]
+        exists = self.query("SELECT 1 FROM pg_roles WHERE rolname = %s", (GRAFANA_ROLE,))
+        stmts.append(sql.SQL("{} ROLE {} LOGIN PASSWORD {}").format(
+            sql.SQL("ALTER" if exists else "CREATE"), role, sql.Literal(password)))
+        stmts += [
+            sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(role),
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(self.query("SELECT current_database() AS d")[0]["d"]), role),
+            sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role),
+            sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(role),
+            sql.SQL("ALTER ROLE {} SET statement_timeout = '30s'").format(role),
+        ]
+        for table, cols in GRAFANA_GRANTS.items():
+            if cols is None:
+                stmts.append(sql.SQL("GRANT SELECT ON {} TO {}").format(sql.Identifier(table), role))
+            else:
+                stmts.append(sql.SQL("GRANT SELECT ({}) ON {} TO {}").format(
+                    sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier(table), role))
+        with self._lock:
+            conn = self._connect()
+            with conn.transaction(), conn.cursor() as cur:
+                for st in stmts:
+                    cur.execute(st)

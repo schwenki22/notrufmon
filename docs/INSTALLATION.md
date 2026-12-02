@@ -14,21 +14,87 @@ git clone git@github.com:schwenki22/notrufmon.git /opt/notrufmon
 cd /opt/notrufmon/deploy/server && cp .env.example .env && cp config.example.yaml config.yaml
 ```
 
-- `.env`: Domain, Datenbank-Passwort, Benutzer und Passwort-Hash für die Weboberfläche.
+- `.env`: Domain, Datenbank-Passwort, Benutzer und Passwort-Hash für die Weboberfläche,
+  zwei Passwörter für Grafana (Datenbank-Zugang nur lesend, internes Admin-Passwort).
+  Alle Passwörter lang und zufällig, z. B. `openssl rand -hex 24`.
 - `config.yaml`: unter `termination:` die Adresse(n), von denen die umgeleiteten
   Anrufe kommen (`peer`, `allowed_sources`), dazu Prüfintervall und Gesprächsdauer.
+- `config.yaml`: für die Fernwartung den Abschnitt `wireguard:` einkommentieren und
+  `endpoint` auf den öffentlichen Namen des Servers mit Port setzen (siehe unten).
 - Zertifikat als `certs/fullchain.pem` und `certs/privkey.pem`.
 
 ```bash
 sudo chgrp 991 config.yaml && chmod 640 config.yaml && docker compose up -d --build
 ```
 
-Firewall der VM: TCP 443 (Probes, Browser); von den `allowed_sources` UDP 5060
-(SIP) und UDP 21000–21999 (RTP). Die Datenbank lauscht nur auf 127.0.0.1:5433
+Firewall der VM: TCP 443 (Probes, Browser); UDP 51820 (WireGuard, von den Probes);
+von den `allowed_sources` UDP 5060 (SIP) und UDP 21000–21999 (RTP). Die Datenbank lauscht nur auf 127.0.0.1:5433
 (nicht 5432, damit sie mit keiner anderen PostgreSQL-Instanz auf der VM kollidiert).
 Der Server ist eigenständig und braucht keine weitere Software.
 
 Weboberfläche: `https://<domain>/admin/`
+Dashboards (Grafana): `https://<domain>/grafana/`, mit derselben Anmeldung
+
+Der Server ist eine eigene Instanz, unabhängig von voipmon: eigene VM, eigene Datenbank,
+eigenes Grafana.
+
+## Alarmierung
+
+Eigener Dienst `alerter` im Compose. Einstellungen in der Weboberfläche unter
+**Alarmierung**: Empfänger, Schwellwerte, Mailserver (mit „Testmail senden“ prüfen),
+Wartungsfenster. Firewall: ausgehend TCP 587, 465 oder 25 zum Mailserver.
+
+| Meldung | Auslöser (Standard) | Art |
+|---|---|---|
+| Leitung gestört | 2 Tests in Folge nicht OK („Probe gestört“ zählt nicht) | Notruf 112 |
+| Netzstörung | dasselbe Netz an ≥ 2 Standorten gestört – eine Meldung statt vieler | Notruf 112 |
+| Verfügbarkeit | Netz über 24 h unter 99 % (ab 20 Tests) | Notruf 112 |
+| Messung gestört | 2 Tests in Folge „Probe gestört“ | Technik |
+| Probe offline | 15 min ohne Lebenszeichen | Technik |
+| Probe ohne Testergebnisse | Probe online, aber kein Test seit 3 Prüfintervallen | Technik |
+| Prüfsystem | gar keine Testergebnisse mehr (Server, Terminierung, alle Probes) | Technik |
+| Erinnerung | Störung länger offen als eingestellt → zweiter Empfängerkreis (aus) | |
+
+- Zu jeder Störung kommt eine Mail, wenn sie behoben ist, mit der Dauer.
+- Was im selben Moment passiert, kommt in **einer** Mail.
+- Wartungsfenster für alle, einen Standort und/oder ein Netz: In dieser Zeit wird nicht
+  alarmiert; besteht die Störung danach fort, kommt der Alarm sofort.
+- Ohne Mailserver erscheinen die Störungen nur in der Weboberfläche und im Lagebild.
+
+## Verfügbarkeitsberichte
+
+Weboberfläche → **Berichte**: Zeitraum frei wählbar (Vorgaben: letzter Monat, dieser
+Monat, letzte 7 Tage), Filter nach Standort und Netz. Als Seite, als **PDF** (für die
+Leitstelle und als Nachweis gegenüber den Netzbetreibern) und als **CSV** mit allen
+Testanrufen (Semikolon, öffnet direkt in Excel).
+
+Inhalt: Verfügbarkeit je Netz und je Standort und Netz, jeweils gesamt und **ohne
+Wartungsfenster**; Ausfälle mit Beginn, Ende, Dauer, Ursache und ob sie in eine Wartung
+fielen; Einzelausfälle; Wartungsfenster; Störungen der Messtechnik; gemeldete Alarme.
+
+- Verfügbarkeit = OK / gezählte Testanrufe; „Probe gestört“ zählt nicht.
+- Ausfall = so viele Testanrufe einer Leitung in Folge nicht OK, wie unter Alarmierung
+  eingestellt (Standard 2), vom ersten fehlgeschlagenen bis zum nächsten erfolgreichen
+  Testanruf. Berechnet aus den Testergebnissen, unabhängig davon, ob alarmiert wurde.
+- **Monatsbericht per Mail:** unter Alarmierung „Monatsbericht an“ eintragen; am
+  Monatsanfang kommt das PDF des Vormonats.
+
+## Dashboards (Grafana)
+
+Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über Caddy).
+
+- **Anmeldung:** dieselbe wie für die Weboberfläche. Caddy gibt den Benutzernamen an
+  Grafana weiter; `WEB_USER` ist dort Administrator, ein zweiter Login entfällt.
+- **Datenbank:** Grafana liest mit dem Benutzer `grafana_ro`. Die App legt ihn bei jedem
+  Start an bzw. setzt sein Passwort aus `GRAFANA_DB_PASSWORD`. Er darf nur lesen und sieht
+  keine SIP-Passwörter, kein API-Passwort des Gateways und keine Probe-Tokens.
+- **Dashboards:** „Notruf 112 – Lagebild“ (Startseite: Verfügbarkeit je Netz, Zustand je
+  Leitung, Probes, Fehlschläge) und „Notruf 112 – Verlauf“ (Verfügbarkeit je Netz und
+  Standort, Ergebnisse, Tabelle je Standort und Netz, Aufbauzeit, Signal). Filter nach Netz
+  und Standort.
+- **Änderungen** an den Dashboards nicht in Grafana speichern (wird nicht übernommen),
+  sondern in `deploy/server/grafana/make_dashboards.py` und danach
+  `python3 deploy/server/grafana/make_dashboards.py` ausführen.
 
 ## Standort und Leitungen anlegen
 
@@ -101,6 +167,46 @@ journalctl -u notrufmon-probe -f
 Die Probe holt Leitungen und Zeitplan vom Server, kündigt jeden Test an, ruft an
 und meldet das Ergebnis. Ohne Verbindung zum Server ruft sie **nicht** an – ein
 Anruf zur 112, den das Prüfsystem nicht auswerten kann, würde nur belasten.
+
+`install.sh` richtet auch den **WireGuard-Tunnel** zur Fernwartung ein (installiert
+`wireguard-tools`, meldet die Probe am Server an, startet `wg-quick@wg-notruf`).
+Ohne Tunnel: `--no-wireguard` anhängen. Am Standort sind nur ausgehende Verbindungen
+nötig (TCP 443 und UDP 51820 zum Server).
+
+Update: `cd ~/notrufmon && git pull && sudo deploy/probe/install.sh` (Konfiguration und
+Tunnel bleiben erhalten).
+
+## Fernwartung der Probes (WireGuard)
+
+Jede Probe baut einen Tunnel zum Server auf und hat darin eine feste Adresse
+(`10.112.0.2`, `.3`, …). Sie steht in der Weboberfläche beim Standort, zusammen mit
+der letzten Verbindung. Durch den Tunnel läuft **nur** der Verkehr zur Adresse des
+Servers (`10.112.0.1`); die Testanrufe nehmen weiter den normalen Weg des Standorts,
+die Messung wird also nicht verfälscht.
+
+Vom Server aus:
+
+```bash
+ssh BENUTZER@10.112.0.2
+```
+
+Vom eigenen Rechner über den Server als Sprungpunkt:
+
+```bash
+ssh -J BENUTZER@notruf.example.net BENUTZER@10.112.0.2
+```
+
+Weboberfläche des Yeastar-Gateways am Standort (hier `192.168.5.150`) über die Probe,
+danach im Browser `https://localhost:8443`:
+
+```bash
+ssh -J BENUTZER@notruf.example.net -L 8443:192.168.5.150:443 BENUTZER@10.112.0.2
+```
+
+Tunnel neu einrichten (z. B. nach Neuinstallation des Pi oder Umzug an einen anderen
+Standort): beim Standort *Tunnel zurücksetzen*, dann auf dem Pi
+`sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew`. Die Adresse bleibt beim
+Standort, solange er nicht zurückgesetzt wird.
 
 ## Ergebnisse
 

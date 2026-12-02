@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Alarmierung &amp; Wartung</h1>
+
+<div class="card">
+<h2>Offene Störungen</h2>
+{% if active %}
+<table><tr><th>seit</th><th>Was</th><th>Details</th></tr>
+{% for a in active %}<tr><td>{{ a.since|lt }}</td><td><b>{{ a.title or a.key }}</b>
+  {% if a.key.split(':')[0] in ('measure', 'probe', 'results', 'system') %}<span class="pill">Technik</span>{% endif %}
+  {% if a.escalated %}<span class="pill">erinnert</span>{% endif %}</td><td>{{ a.detail }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="ok">keine</p>{% endif %}
+</div>
+
+<div class="card">
+<h2>Wartungsfenster</h2>
+<p class="muted">Während eines Wartungsfensters wird nicht alarmiert. Ist die Störung nach dem Ende noch da, kommt der Alarm sofort.
+Ein Fenster für einen Standort deckt nur dessen Leitungen und Probe ab, eines für ein Netz nur die Leitungen dieses Netzes.</p>
+<form method="post" action="/admin/maintenance/new"><div class="grid">
+  <div><label for="start">Beginn</label><input type="datetime-local" id="start" name="start" value="{{ default_start }}" required></div>
+  <div><label for="end">Ende</label><input type="datetime-local" id="end" name="end" value="{{ default_end }}" required></div>
+  <div><label for="site_id">Standort</label><select id="site_id" name="site_id"><option value="">alle Standorte</option>
+    {% for x in sites %}<option value="{{ x.id }}">{{ x.name }} ({{ x.id }})</option>{% endfor %}</select></div>
+  <div><label for="network">Netz</label><select id="network" name="network"><option value="">alle Netze</option>
+    {% for n in networks %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select></div>
+  <div><label for="note">Notiz</label><input type="text" id="note" name="note" maxlength="300" placeholder="z. B. POST: Arbeiten am Kernnetz"></div>
+</div>
+<p class="actions"><button type="submit">Wartungsfenster eintragen</button><span class="muted">Zeiten in Ortszeit ({{ tzname }})</span></p></form>
+{% if windows %}
+<div class="scroll"><table><tr><th>Beginn</th><th>Ende</th><th>Standort</th><th>Netz</th><th>Notiz</th><th>Status</th><th></th></tr>
+{% for w in windows %}{% set running = w.start_at <= now < w.end_at %}
+<tr><td>{{ w.start_at|lt }}</td><td>{{ w.end_at|lt }}</td><td>{{ names.get(w.site_id, w.site_id) if w.site_id else 'alle' }}</td><td>{{ w.network or 'alle' }}</td><td>{{ w.note }}</td>
+<td>{% if running %}<span class="warn">läuft</span>{% elif w.end_at <= now %}<span class="muted">vorbei</span>{% else %}geplant{% endif %}</td>
+<td class="actions">{% if running %}<form method="post" action="/admin/maintenance/{{ w.id }}/end"><button class="secondary" type="submit">jetzt beenden</button></form>{% endif %}
+  <form method="post" action="/admin/maintenance/{{ w.id }}/delete" onsubmit="return confirm('Wartungsfenster löschen?')"><button class="secondary" type="submit">löschen</button></form></td></tr>
+{% endfor %}</table></div>
+{% endif %}
+</div>
+
+<div class="card">
+<h2>E-Mail-Alarmierung</h2>
+{% if smtp_ready %}<p class="muted">Versand über <code>{{ smtp.host }}{% if smtp.port %}:{{ smtp.port }}{% endif %}</code> als <code>{{ smtp.from }}</code>{% if smtp.source == 'config.yaml' %} (aus <code>config.yaml</code>){% endif %}</p>
+{% else %}<p class="bad">Kein Mailserver eingerichtet – Störungen erscheinen nur hier. Unten unter „Mailserver“ eintragen.</p>{% endif %}
+<form method="post" action="/admin/alerting"><div class="grid">
+{% for k, m in meta.items() %}
+  <div><label for="{{ k }}">{{ m[1] }}</label>
+  {% if k == 'alert_enabled' %}<select id="{{ k }}" name="{{ k }}"><option value="1" {% if settings[k] == '1' %}selected{% endif %}>ja</option><option value="0" {% if settings[k] != '1' %}selected{% endif %}>nein</option></select>
+  {% else %}<input type="text" id="{{ k }}" name="{{ k }}" value="{{ settings[k] }}">{% endif %}
+  {% if m[2] %}<div class="muted">{{ m[2] }}{% if k == 'alert_stale_min' %} (derzeit {{ stale_auto }} min){% endif %}</div>{% endif %}
+  {% if k == 'alert_avail_pct' and avail_effect %}<div class="muted">Bei {{ settings.alert_avail_hours }} h macht ein Fehlschlag aus:
+    {% for e in avail_effect %}{{ e.network }} {{ '%.2f'|format(e.one_fail)|replace('.', ',') }} %{% if e.one_fail >= 100 - (settings.alert_avail_pct|float) %} <span class="bad">(ein einziger Fehlschlag löst aus)</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}</div>
+{% endfor %}
+</div>
+<p class="actions"><button type="submit">Speichern</button></p></form>
+<form method="post" action="/admin/alerting/test" class="actions"><button class="secondary" type="submit">Testmail senden</button></form>
+<p class="muted">Eine Mail kommt bei:
+<b>Leitung gestört</b> (eingestellte Zahl Tests in Folge nicht OK),
+<b>Netzstörung</b> (dasselbe Netz an mehreren Standorten – eine Meldung statt vieler),
+<b>Verfügbarkeit</b> eines Netzes unter der Schwelle, und als <b>Technik</b>: Messung gestört, Probe offline, Probe ohne Testergebnisse,
+Prüfsystem ohne Testergebnisse. Eine zweite Mail kommt, wenn es wieder geht. Alles, was im selben Moment passiert, steht in <b>einer</b> Mail.
+„Probe gestört“ zählt nicht als Ausfall der 112.</p>
+</div>
+
+<div class="card">
+<h2>Mailserver</h2>
+<form method="post" action="/admin/alerting/smtp"><div class="grid">
+  <div><label for="smtp_host">Server</label><input type="text" id="smtp_host" name="smtp_host" value="{{ smtp_form.smtp_host }}" placeholder="mail.example.net">
+    <div class="muted">leer = Mailserver aus <code>config.yaml</code> (falls dort eingetragen)</div></div>
+  <div><label for="smtp_security">Verschlüsselung</label><select id="smtp_security" name="smtp_security">
+    {% for v, l in [('starttls', 'STARTTLS (Port 587)'), ('ssl', 'SSL/TLS (Port 465)'), ('none', 'keine (interner Relay, Port 25)')] %}
+    <option value="{{ v }}" {% if (smtp_form.smtp_security or 'starttls') == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div><label for="smtp_port">Port</label><input type="number" id="smtp_port" name="smtp_port" value="{{ smtp_form.smtp_port }}" placeholder="automatisch"></div>
+  <div><label for="smtp_from">Absender</label><input type="text" id="smtp_from" name="smtp_from" value="{{ smtp_form.smtp_from }}" placeholder="Notruf-Monitor &lt;notruf@example.net&gt;"></div>
+  <div><label for="smtp_username">Benutzer</label><input type="text" id="smtp_username" name="smtp_username" value="{{ smtp_form.smtp_username }}" autocomplete="off">
+    <div class="muted">leer = ohne Anmeldung (interner Relay)</div></div>
+  <div><label for="smtp_password">Passwort</label><input type="password" id="smtp_password" name="smtp_password" autocomplete="new-password" placeholder="{% if smtp_pw_set %}gespeichert – leer lassen = unverändert{% endif %}">
+    {% if smtp_pw_set %}<label class="muted" style="font-weight:normal"><input type="checkbox" name="smtp_password_clear" value="1"> gespeichertes Passwort löschen</label>{% endif %}</div>
+</div>
+<p class="actions"><button type="submit">Mailserver speichern</button><span class="muted">danach oben „Testmail senden“</span></p></form>
+<p class="muted">Das Passwort wird in der Datenbank gespeichert (wie die SIP-Passwörter), nie wieder angezeigt und ist für Grafana nicht lesbar. Der Server muss den Mailserver ausgehend erreichen (TCP 587 / 465 / 25).</p>
+</div>
+
+<div class="card scroll">
+<h2>Verlauf</h2>
+{% if log %}<table><tr><th>Zeit</th><th>Meldung</th><th>Mail</th></tr>
+{% for r in log %}<tr><td>{{ r.time|lt }}</td><td class="{% if r.kind == 'alarm' %}bad{% elif r.kind == 'escalation' %}warn{% else %}ok{% endif %}">{{ r.text }}</td><td class="muted">{% if r.mailed %}✓{% else %}ausstehend{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">noch keine Meldungen</p>{% endif %}
+</div>
+{% endblock %}

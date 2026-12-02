@@ -12,6 +12,7 @@ Probe API (Authorization: Bearer <token>):
   POST /api/v1/probe/announce  {line_id}            -> {test_id, window_s}
   POST /api/v1/probe/report    {test_id, result}    -> {result}
   POST /api/v1/probe/health    {version, uptime_s, lines: [...]}
+  POST /api/v1/probe/wireguard {public_key}         -> tunnel address, server key, endpoint
 """
 from __future__ import annotations
 
@@ -97,6 +98,12 @@ async def lifespan(_app: FastAPI):
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     c = cfg()
     await run_in_threadpool(store)
+    if c.grafana_db_password:
+        try:                                       # Grafana is secondary: never block the 112 tests
+            await run_in_threadpool(db().ensure_grafana_role, c.grafana_db_password)
+            log.info("read-only database login for Grafana is up to date")
+        except Exception as e:
+            log.error("could not set up the database login for Grafana: %s", e)
     sch, term = c.schedule, c.termination
     _state["registry"] = Registry(c.country_code, float(sch["window_s"]), float(sch["grace_s"]),
                                   on_result=_in_thread(_save_result), on_call=_in_thread(_save_call))
@@ -193,6 +200,31 @@ async def probe_health(request: Request, authorization: str | None = Header(defa
     body = await _json(request)
     await run_in_threadpool(store().save_health, site["id"], _client_ip(request), body)
     return {"ok": True}
+
+
+@app.post("/api/v1/probe/wireguard")
+async def probe_wireguard(request: Request, authorization: str | None = Header(default=None)) -> dict:
+    """Enrol the probe's remote-maintenance tunnel. Only the server's tunnel address is routed
+    through it (allowed_ips), so the test calls keep using the site's normal network path."""
+    import ipaddress
+    from .store import ValidationError
+    site = await run_in_threadpool(_site, authorization)
+    wg = cfg().wireguard
+    if not wg["enabled"]:
+        raise HTTPException(503, "wireguard is not configured on the server (wireguard.endpoint)")
+    server_pub = await run_in_threadpool(store().get_setting, "wg_server_public_key")
+    if not server_pub:
+        raise HTTPException(503, "wireguard service on the server has not started yet")
+    body = await _json(request)
+    try:
+        addr = await run_in_threadpool(store().wg_enroll, site["id"], str(body.get("public_key") or ""),
+                                       wg["network"])
+    except ValidationError as e:
+        raise HTTPException(400, str(e)) from None
+    server_addr = str(next(ipaddress.ip_network(wg["network"], strict=False).hosts()))
+    log.info("wireguard: %s enrolled as %s", site["id"], addr)
+    return {"address": f"{addr}/32", "server_public_key": server_pub, "endpoint": wg["endpoint"],
+            "allowed_ips": f"{server_addr}/32", "server_address": server_addr, "keepalive": 25}
 
 
 from .admin import router as admin_router  # noqa: E402

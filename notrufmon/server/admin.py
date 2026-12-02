@@ -6,11 +6,11 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import pathlib
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import __version__
@@ -44,6 +44,7 @@ def _lt(ts, fmt: str = "%d.%m. %H:%M") -> str:
 _env.filters["lt"] = _lt
 _env.globals["CLASSES"] = CLASSES
 _env.globals["res_css"] = lambda r: RES_CSS.get(r, "res-bad")
+_env.globals["pct_css"] = lambda v: "muted" if v is None else ("ok" if v >= 99.9 else ("warn" if v >= 99 else "bad"))
 
 
 def _render(name: str, **ctx) -> HTMLResponse:
@@ -84,7 +85,16 @@ def _overview(sid: str) -> dict:
     hl = {x.get("id"): x for x in ((h or {}).get("lines") or []) if isinstance(x, dict)}
     lines = [{"l": ln, "last": s.last_test(ln["id"]), "av": s.availability(ln["id"]),
               "gsm": (hl.get(ln["id"]) or {}).get("gsm")} for ln in s.lines(sid)]
-    return {"health": h, "seen": seen, "online": online, "lines": lines}
+    return {"health": h, "seen": seen, "online": online, "lines": lines, "wg": _wg_info(s.site(sid) or {})}
+
+
+def _wg_info(site: dict) -> dict:
+    hs = site.get("wg_last_handshake")
+    age, _ = _age(hs) if hs else ("nie", False)
+    # WireGuard renews the handshake every 2 minutes while there is traffic (keepalive 25 s)
+    up = bool(hs and (dt.datetime.now(dt.timezone.utc) - hs).total_seconds() < 180)
+    return {"enabled": _app().cfg().wireguard["enabled"], "address": site.get("wg_address"), "up": up,
+            "handshake": age if hs else None, "endpoint": site.get("wg_endpoint")}
 
 
 # ----------------------------------------------------------------------------- pages
@@ -96,8 +106,10 @@ def admin_root() -> RedirectResponse:
 @router.get("/", response_class=HTMLResponse)
 async def index(msg: str = "", err: str = "") -> HTMLResponse:
     def load():
-        return [{"site": x, **_overview(x["id"])} for x in _app().store().sites()]
-    return _render("index.html", items=await run_in_threadpool(load), msg=msg, err=err)
+        from .alerter import active_alerts
+        return [{"site": x, **_overview(x["id"])} for x in _app().store().sites()], active_alerts(_app().db())
+    items, alarms = await run_in_threadpool(load)
+    return _render("index.html", items=items, alarms=alarms, msg=msg, err=err)
 
 
 @router.get("/sites/new", response_class=HTMLResponse)
@@ -155,6 +167,15 @@ async def site_testcall(request: Request, sid: str):
     _check_origin(request)
     await run_in_threadpool(_app().store().request_testcall, sid)
     return _redirect(f"/sites/{sid}", msg="Testdurchlauf angefordert – die Probe beginnt innerhalb von etwa 20 s.")
+
+
+@router.post("/sites/{sid}/wireguard/reset")
+async def site_wg_reset(request: Request, sid: str):
+    _check_origin(request)
+    await run_in_threadpool(_app().store().wg_reset, sid)
+    log.info("admin: wireguard of %s reset", sid)
+    return _redirect(f"/sites/{sid}", msg="Tunnel zurückgesetzt – auf der Probe "
+                     "„sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew“ ausführen.")
 
 
 @router.post("/sites/{sid}/delete")
@@ -224,3 +245,200 @@ async def tests_page() -> HTMLResponse:
     tests = await run_in_threadpool(s.recent_tests, None, 200)
     unmatched = await run_in_threadpool(s.unmatched_calls, 30)
     return _render("tests.html", tests=tests, unmatched=unmatched)
+
+
+# ----------------------------------------------------------------------------- alerting & maintenance
+def _parse_local(value: str) -> dt.datetime:
+    """'2026-11-25T08:00' (datetime-local, local time) -> aware UTC datetime."""
+    try:
+        naive = dt.datetime.fromisoformat((value or "").strip().replace(" ", "T"))
+    except ValueError:
+        raise ValueError(f"ungültige Zeitangabe: {value!r}") from None
+    if naive.tzinfo is None:
+        naive = naive.replace(tzinfo=local_tz())
+    return naive.astimezone(dt.timezone.utc)
+
+
+def _alerting_ctx() -> dict:
+    from . import alerter
+    db, s = _app().db(), _app().store()
+    now = dt.datetime.now(dt.timezone.utc)
+    sites = s.sites()
+    smtp = alerter.smtp_settings(_app().cfg(), s)
+    return {"settings": alerter.load_settings(s), "meta": alerter.SETTINGS, "smtp": smtp,
+            "smtp_form": {k: s.get_setting(k) or "" for k in alerter.SMTP_KEYS if k != "smtp_password"},
+            "smtp_pw_set": bool(s.get_setting("smtp_password")), "smtp_ready": alerter.smtp_ready(smtp),
+            "active": alerter.active_alerts(db), "log": alerter.recent_log(db, 40),
+            "windows": alerter.windows(db, include_past=True, limit=30), "now": now,
+            "networks": s.networks(), "sites": sites, "names": {x["id"]: x["name"] for x in sites},
+            "stale_auto": round(3 * float(_app().cfg().schedule["interval_s"]) / 60),
+            "avail_effect": alerter.availability_effect(
+                {r["network"]: r["n"] for r in db.query(
+                    "SELECT l.network, count(*) AS n FROM lines l JOIN sites x ON x.id = l.site_id "
+                    "WHERE l.enabled AND x.enabled AND l.network <> '' GROUP BY l.network")},
+                float(alerter.load_settings(s)["alert_avail_hours"]), float(_app().cfg().schedule["interval_s"])),
+            "default_start": now.astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M"),
+            "default_end": (now + dt.timedelta(hours=2)).astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M")}
+
+
+@router.get("/alerting", response_class=HTMLResponse)
+async def alerting_page(msg: str = "", err: str = "") -> HTMLResponse:
+    ctx = await run_in_threadpool(_alerting_ctx)
+    return _render("alerting.html", msg=msg, err=err, **ctx)
+
+
+async def _save_settings(values: dict) -> None:
+    def save():
+        for k, v in values.items():
+            _app().store().set_setting(k, v)
+    await run_in_threadpool(save)
+
+
+@router.post("/alerting")
+async def alerting_save(request: Request):
+    from . import alerter
+    _check_origin(request)
+    try:
+        values = alerter.parse_settings(dict(await request.form()))
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    await _save_settings(values)
+    log.info("admin: alerting settings saved")
+    return _redirect("/alerting", msg="Einstellungen gespeichert.")
+
+
+@router.post("/alerting/smtp")
+async def alerting_smtp(request: Request):
+    from . import alerter
+    _check_origin(request)
+    try:
+        values = alerter.parse_smtp(dict(await request.form()))
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    await _save_settings(values)
+    log.info("admin: mail server settings saved (%s)", values.get("smtp_host") or "cleared")
+    return _redirect("/alerting", msg="Mailserver gespeichert – jetzt „Testmail senden“."
+                     if values.get("smtp_host") else "Mailserver entfernt.")
+
+
+@router.post("/alerting/test")
+async def alerting_test(request: Request):
+    from . import alerter
+    _check_origin(request)
+    s = await run_in_threadpool(alerter.load_settings, _app().store())
+    to = alerter.recipients(s["alert_to"])
+    if not to:
+        return _redirect("/alerting", err="Keine Empfänger eingetragen.")
+    body = ("Testmail von notrufmon (Verfügbarkeitsüberwachung Notruf 112).\n\n"
+            "Wenn diese Nachricht ankommt, funktioniert der Versand. Alarme kommen erst nach den eingestellten "
+            "Schwellwerten (Weboberfläche → Alarmierung).\n")
+    try:
+        smtp = await run_in_threadpool(alerter.smtp_settings, _app().cfg(), _app().store())
+        await run_in_threadpool(alerter.send_mail, smtp, to, f"{alerter.PREFIX} Testmail", body)
+    except Exception as e:
+        log.warning("admin: test mail failed: %s", e)
+        return _redirect("/alerting", err=f"Versand fehlgeschlagen: {e}")
+    log.info("admin: test mail sent to %s", ", ".join(to))
+    return _redirect("/alerting", msg=f"Testmail an {', '.join(to)} gesendet.")
+
+
+@router.post("/maintenance/new")
+async def maintenance_new(request: Request):
+    from . import alerter
+    _check_origin(request)
+    form = dict(await request.form())
+    try:
+        start, end = _parse_local(form.get("start")), _parse_local(form.get("end"))
+        await run_in_threadpool(alerter.add_window, _app().db(), start, end, form.get("site_id") or None,
+                                form.get("network") or None, form.get("note") or "")
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    log.info("admin: maintenance window %s - %s (%s/%s)", start, end, form.get("site_id"), form.get("network"))
+    return _redirect("/alerting", msg="Wartungsfenster eingetragen.")
+
+
+@router.post("/maintenance/{wid}/end")
+async def maintenance_end(request: Request, wid: int):
+    from . import alerter
+    _check_origin(request)
+    await run_in_threadpool(alerter.end_window, _app().db(), wid)
+    return _redirect("/alerting", msg="Wartungsfenster beendet.")
+
+
+@router.post("/maintenance/{wid}/delete")
+async def maintenance_delete(request: Request, wid: int):
+    from . import alerter
+    _check_origin(request)
+    await run_in_threadpool(alerter.delete_window, _app().db(), wid)
+    return _redirect("/alerting", msg="Wartungsfenster gelöscht.")
+
+
+# ----------------------------------------------------------------------------- reports
+def _report_args(first: str, last: str, preset: str, site: str, network: str):
+    from . import reports
+    tz = local_tz()
+    today = dt.datetime.now(tz).date()
+    if first or last:
+        try:
+            p = reports.Period.days(dt.date.fromisoformat(first or last), dt.date.fromisoformat(last or first), tz)
+        except ValueError as e:
+            raise HTTPException(400, str(e) if "Ende" in str(e) or "400" in str(e) else "ungültiges Datum") from None
+    elif preset == "this_month":
+        p = reports.Period.days(today.replace(day=1), today, tz)
+        p.label = f"{reports.MONTHS[today.month - 1]} {today.year} (bis heute)"
+    elif preset == "7d":
+        p = reports.Period.days(today - dt.timedelta(days=6), today, tz)
+    else:                                          # default: the last full month
+        p = reports.Period.month(*reports.previous_month(dt.datetime.now(tz)), tz)
+    return p, (site or None), (network or None)
+
+
+def _fail_tests() -> int:
+    from .alerter import load_settings
+    try:
+        return int(float(load_settings(_app().store())["alert_fail_tests"]))
+    except Exception:
+        return 2
+
+
+@router.get("/reports", response_class=HTMLResponse)
+async def reports_page(first: str = "", last: str = "", preset: str = "", site: str = "",
+                       network: str = "") -> HTMLResponse:
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+
+    def load():
+        s = _app().store()
+        return reports.build(_app().db(), p, site_v, net_v, _fail_tests()), s.sites(), s.networks()
+    rep, sites, networks = await run_in_threadpool(load)
+    q = urlencode({"first": p.start.date().isoformat(),
+                   "last": (p.end - dt.timedelta(seconds=1)).astimezone(local_tz()).date().isoformat(),
+                   "site": site_v or "", "network": net_v or ""})
+    return _render("report.html", rep=rep, sites=sites, networks=networks, q=q, sel_site=site_v or "",
+                   sel_net=net_v or "", fmt_pct=reports._fmt_pct, dur=reports.duration_text,
+                   fail_classes=reports.FAIL_CLASSES, last_day=(p.end - dt.timedelta(seconds=1)).date())
+
+
+@router.get("/reports/pdf")
+async def reports_pdf(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+
+    def make():
+        rep = reports.build(_app().db(), p, site_v, net_v, _fail_tests())
+        name = (_app().store().site(site_v) or {}).get("name") if site_v else None
+        return reports.render_pdf(rep, local_tz(), name), reports.filename(rep, "pdf")
+    pdf, fname = await run_in_threadpool(make)
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@router.get("/reports/csv")
+async def reports_csv(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+    from . import reports
+    p, site_v, net_v = _report_args(first, last, preset, site, network)
+    text = await run_in_threadpool(reports.tests_csv, _app().db(), p, local_tz(), site_v, net_v)
+    fname = reports.filename({"period": p, "site": site_v, "network": net_v}, "csv").replace("verfuegbarkeit",
+                                                                                              "testanrufe")
+    return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})

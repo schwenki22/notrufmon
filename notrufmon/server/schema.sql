@@ -102,3 +102,41 @@ ALTER TABLE sites ADD COLUMN IF NOT EXISTS gw_api_password text NOT NULL DEFAULT
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS gsm_port integer;              -- mobile: GSM port of the SIM (1, 2, ...)
 ALTER TABLE tests ADD COLUMN IF NOT EXISTS gsm_network text;              -- network the SIM was registered in
 ALTER TABLE tests ADD COLUMN IF NOT EXISTS gsm_signal_dbm integer;
+
+-- 0.4: alerting - current state per alert key, history (also the mail outbox), maintenance windows
+CREATE TABLE IF NOT EXISTS alert_state (
+  key        text PRIMARY KEY,          -- line:<id> | network:<name> | avail:<name> | measure:<id> | probe:<site> | results:<site> | system
+  site_id    text,
+  network    text,
+  title      text NOT NULL DEFAULT '',
+  active     boolean NOT NULL,
+  since      timestamptz NOT NULL,
+  detail     text,
+  escalated  boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS alert_log (
+  id         bigserial PRIMARY KEY,
+  time       timestamptz NOT NULL DEFAULT now(),
+  key        text NOT NULL,
+  site_id    text,
+  network    text,
+  kind       text NOT NULL,             -- alarm | ok | escalation
+  text       text NOT NULL,
+  mailed     boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS alert_log_time ON alert_log (time DESC);
+CREATE TABLE IF NOT EXISTS maintenance (
+  id         serial PRIMARY KEY,
+  start_at   timestamptz NOT NULL,
+  end_at     timestamptz NOT NULL,
+  site_id    text,                      -- NULL = all sites
+  network    text,                      -- NULL = all networks
+  note       text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- 0.6: WireGuard tunnel for remote maintenance (one address per site / probe)
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_public_key text UNIQUE;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_address text UNIQUE;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_last_handshake timestamptz;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_endpoint text;

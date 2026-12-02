@@ -18,6 +18,14 @@
 	handle /healthz {
 		reverse_proxy 127.0.0.1:8080
 	}
+	# dashboards: same login as the web UI, the user name goes to Grafana (auth proxy)
+	handle /grafana* {
+		import webauth
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -Authorization
+			header_up X-WEBAUTH-USER {http.auth.user.id}
+		}
+	}
 	handle /admin* {
 		import webauth
 		reverse_proxy 127.0.0.1:8080 {

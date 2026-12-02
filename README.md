@@ -18,7 +18,11 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Probe-Ablauf (SIP-Leitungen, Ankündigung, Zwischenspeicher) | fertig, Ende zu Ende getestet |
 | Anbindung Yeastar TG200: Port-Status, Netz, Signal über die TG-API (`notrufmon/probe/yeastar.py`) | fertig gegen nachgebautes Gateway getestet, Test am echten Gerät offen |
 | Server: Datenbank, Probe-API, Weboberfläche, Docker-Compose | fertig, Ende zu Ende getestet |
-| Alarmierung, Berichte, Fernwartung (WireGuard) | geplant |
+| Dashboards: eigenes Grafana im Compose, Lagebild und Verlauf (`deploy/server/grafana/`) | fertig, gegen Grafana 11.3 mit Testdaten geprüft |
+| Alarmierung per Mail: Leitung, Netzstörung, Verfügbarkeit, Technik; Wartungsfenster, Erinnerung (`notrufmon/server/alerter.py`) | fertig, getestet (ohne echten Mailserver) |
+| Verfügbarkeitsberichte je Netz, Standort, Zeitraum: Seite, PDF, CSV, Monatsbericht per Mail (`notrufmon/server/reports.py`) | fertig, getestet |
+| Fernwartung der Probes per WireGuard (`server/wgsync.py`, `probe/wgenroll.py`) | fertig, Tunnel mit wireguard-go Ende zu Ende getestet |
+| SMS-Alarm über das Gateway | geplant (wenn das TG200 da ist) |
 
 Installation: [docs/INSTALLATION.md](docs/INSTALLATION.md)
 

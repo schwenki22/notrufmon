@@ -1,0 +1,604 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "uid": "notruf-lagebild",
+  "title": "Notruf 112 – Lagebild",
+  "description": "Zustand je Netz, Leitung und Probe",
+  "tags": [
+    "notruf",
+    "112"
+  ],
+  "timezone": "Europe/Luxembourg",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "network",
+        "label": "Netz",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "query": "SELECT DISTINCT network FROM lines WHERE network <> '' UNION SELECT DISTINCT network FROM tests WHERE network <> '' ORDER BY 1",
+        "definition": "SELECT DISTINCT network FROM lines WHERE network <> '' UNION SELECT DISTINCT network FROM tests WHERE network <> '' ORDER BY 1",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__all'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      },
+      {
+        "name": "site",
+        "label": "Standort",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "query": "SELECT id AS __value, name AS __text FROM sites UNION SELECT DISTINCT site_id, site_id FROM tests WHERE site_id NOT IN (SELECT id FROM sites) ORDER BY 2",
+        "definition": "SELECT id AS __value, name AS __text FROM sites UNION SELECT DISTINCT site_id, site_id FROM tests WHERE site_id NOT IN (SELECT id FROM sites) ORDER BY 2",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__all'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Weboberfläche",
+      "url": "/admin/",
+      "type": "link",
+      "targetBlank": false
+    },
+    {
+      "title": "Lagebild",
+      "url": "/grafana/d/notruf-lagebild",
+      "type": "link"
+    },
+    {
+      "title": "Verlauf",
+      "url": "/grafana/d/notruf-verlauf",
+      "type": "link"
+    }
+  ],
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Verfügbarkeit je Netz (Zeitraum)",
+      "description": "OK-Anteil der gezählten Tests im gewählten Zeitraum; „Probe gestört“ zählt nicht. Rot unter 99 %, gelb unter 99,9 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT t.network AS \"Netz\", round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS \"Verfügbarkeit\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY t.network ORDER BY t.network"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": true,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^Verfügbarkeit$/"
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 5
+      }
+    },
+    {
+      "type": "table",
+      "title": "Offene Störungen",
+      "description": "Wie in der Weboberfläche unter Alarmierung. „Technik“ betrifft die Messung, nicht die 112.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT since AS \"seit\", title AS \"Was\", CASE WHEN split_part(key, ':', 1) IN ('measure', 'probe', 'results', 'system') THEN 'Technik' ELSE 'Notruf 112' END AS \"Art\", detail AS \"Details\" FROM alert_state WHERE active ORDER BY since"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Art"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Notruf 112": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "Technik": {
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 14,
+        "h": 6
+      }
+    },
+    {
+      "type": "table",
+      "title": "Wartungsfenster",
+      "description": "Laufende und geplante Wartungsfenster: in dieser Zeit wird nicht alarmiert.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT start_at AS \"Beginn\", end_at AS \"Ende\", coalesce(site_id, 'alle') AS \"Standort\", coalesce(network, 'alle') AS \"Netz\", note AS \"Notiz\", CASE WHEN start_at <= now() THEN 'läuft' ELSE 'geplant' END AS \"Status\" FROM maintenance WHERE end_at > now() ORDER BY start_at"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 14,
+        "y": 5,
+        "w": 10,
+        "h": 6
+      }
+    },
+    {
+      "type": "table",
+      "title": "Aktueller Zustand je Leitung",
+      "description": "Letzter Test jeder aktiven Leitung, unabhängig vom gewählten Zeitraum.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT s.name AS \"Standort\", l.label AS \"Leitung\", l.network AS \"Netz\", CASE l.kind WHEN 'mobile' THEN 'Mobilfunk' ELSE 'VoIP' END AS \"Art\", t.time AS \"Letzter Test\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.gsm_network AS \"Funknetz\", t.gsm_signal_dbm AS \"Signal dBm\" FROM lines l JOIN sites s ON s.id = l.site_id LEFT JOIN LATERAL (SELECT * FROM tests x WHERE x.line_id = l.id ORDER BY x.time DESC LIMIT 1) t ON true WHERE l.enabled AND s.enabled AND ('__all' IN ($network) OR l.network IN ($network)) AND ('__all' IN ($site) OR l.site_id IN ($site)) ORDER BY s.name, l.position, l.id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ergebnis"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "Ohne Ton": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "Rufnummer falsch": {
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "Nicht zugestellt": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "Fehlgeleitet": {
+                        "color": "purple",
+                        "index": 4
+                      },
+                      "Probe gestört": {
+                        "color": "blue",
+                        "index": 5
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
+      "type": "table",
+      "title": "Probes",
+      "description": "„online“ = Lebenszeichen in den letzten 3 Minuten. Warteschlange = Ergebnisse, die die Probe noch nicht übertragen konnte.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT s.name AS \"Standort\", h.time AS \"Letztes Lebenszeichen\", CASE WHEN h.time > now() - interval '3 minutes' THEN 'online' WHEN h.time IS NULL THEN 'nie gemeldet' ELSE 'offline' END AS \"Zustand\", h.version AS \"Version\", h.remote_ip AS \"IP\", h.outbox AS \"Warteschlange\" FROM sites s LEFT JOIN LATERAL (SELECT * FROM probe_health p WHERE p.site_id = s.id ORDER BY p.time DESC LIMIT 1) h ON true WHERE s.enabled AND ('__all' IN ($site) OR s.id IN ($site)) ORDER BY s.name"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Zustand"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "online": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "offline": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "nie gemeldet": {
+                        "color": "text",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Fehlgeschlagene Tests (Zeitraum)",
+      "description": "Alle Tests außer OK, neueste zuerst (höchstens 500).",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT t.time AS \"Zeit\", t.site_id AS \"Standort\", t.line_label AS \"Leitung\", t.network AS \"Netz\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.sip_code AS \"SIP\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND NOT t.available ORDER BY t.time DESC LIMIT 500"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ergebnis"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "Ohne Ton": {
+                        "color": "orange",
+                        "index": 1
+                      },
+                      "Rufnummer falsch": {
+                        "color": "orange",
+                        "index": 2
+                      },
+                      "Nicht zugestellt": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "Fehlgeleitet": {
+                        "color": "purple",
+                        "index": 4
+                      },
+                      "Probe gestört": {
+                        "color": "blue",
+                        "index": 5
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      }
+    }
+  ]
+}

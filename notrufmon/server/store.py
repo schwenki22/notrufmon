@@ -1,6 +1,8 @@
 """Sites (probes), lines and results in the database."""
 from __future__ import annotations
 
+import base64
+import binascii
 import datetime as dt
 import hashlib
 import hmac
@@ -23,6 +25,13 @@ KINDS = ("voip", "mobile")
 
 class ValidationError(ValueError):
     pass
+
+
+def valid_wg_key(key: str) -> bool:
+    try:
+        return len(base64.b64decode(key or "", validate=True)) == 32
+    except (binascii.Error, ValueError):
+        return False
 
 
 def hash_token(token: str) -> str:
@@ -162,6 +171,52 @@ class Store:
         if rows and hmac.compare_digest(rows[0]["token_hash"], h):
             return rows[0]
         return None
+
+    # wireguard (remote maintenance) ------------------------------------------------
+    def wg_enroll(self, sid: str, public_key: str, network: str) -> str:
+        """Register the probe's public key; the site keeps its tunnel address across re-enrolments."""
+        if not valid_wg_key(public_key):
+            raise ValidationError("ungültiger WireGuard-Schlüssel")
+        row = self.site(sid)
+        if row is None:
+            raise ValidationError("unbekannter Standort")
+        if self.db.query("SELECT id FROM sites WHERE wg_public_key = %s AND id <> %s", (public_key, sid)):
+            raise ValidationError("Schlüssel wird bereits von einem anderen Standort verwendet – auf der Probe "
+                                  "install.sh --wireguard-renew ausführen (erzeugt einen neuen Schlüssel)")
+        addr = row.get("wg_address")
+        if not addr:
+            net = ipaddress.ip_network(network, strict=False)
+            used = {r["wg_address"] for r in self.db.query("SELECT wg_address FROM sites WHERE wg_address IS NOT NULL")}
+            addr = next((str(h) for h in list(net.hosts())[1:] if str(h) not in used), None)
+            if addr is None:
+                raise ValidationError("keine freie WireGuard-Adresse mehr")
+        self.db.execute("UPDATE sites SET wg_public_key = %s, wg_address = %s WHERE id = %s", (public_key, addr, sid))
+        return addr
+
+    def wg_peers(self) -> list[dict]:
+        return self.db.query("SELECT id, wg_public_key, wg_address FROM sites "
+                             "WHERE wg_public_key IS NOT NULL AND wg_address IS NOT NULL")
+
+    def wg_status(self, public_key: str, handshake, endpoint: str | None) -> None:
+        self.db.execute("UPDATE sites SET wg_last_handshake = %s, wg_endpoint = %s WHERE wg_public_key = %s",
+                        (handshake, endpoint, public_key))
+
+    def wg_reset(self, sid: str) -> None:
+        self.db.execute("UPDATE sites SET wg_public_key = NULL, wg_address = NULL, wg_last_handshake = NULL, "
+                        "wg_endpoint = NULL WHERE id = %s", (sid,))
+
+    # settings (web UI) ---------------------------------------------------------
+    def get_setting(self, key: str) -> str | None:
+        rows = self.db.query("SELECT value FROM settings WHERE key = %s", (key,))
+        return rows[0]["value"] if rows else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO settings (key, value) VALUES (%s, %s) "
+                        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (key, value))
+
+    def networks(self) -> list[str]:
+        return [r["network"] for r in self.db.query(
+            "SELECT DISTINCT network FROM lines WHERE network <> '' ORDER BY network")]
 
     def _touch(self, sid: str) -> None:
         self.db.execute("UPDATE sites SET updated_at = now() WHERE id = %s", (sid,))
