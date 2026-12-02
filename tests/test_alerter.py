@@ -335,3 +335,14 @@ def test_send_mail_over_smtp():
     assert len(got["RCPT"]) == 2 and "notruf@test.lu" in got["MAIL"][0]
     with pytest.raises(RuntimeError, match="Mailserver nicht eingerichtet"):
         al.send_mail({"host": None}, ["x@test"], "s", "b")
+
+
+def test_availability_effect_and_min_tests():
+    eff = al.availability_effect({"POST": 2, "Orange": 1}, 24, 900)
+    assert [(e["network"], e["tests"]) for e in eff] == [("Orange", 96), ("POST", 192)]
+    assert round(eff[1]["one_fail"], 2) == 0.52
+    v = al.parse_settings({"alert_avail_min_tests": "200"})
+    assert v["alert_avail_min_tests"] == "200"
+    with pytest.raises(ValueError):
+        al.parse_settings({"alert_avail_min_tests": "0"})
+    assert not al.availability_low(150, 100, 99, 200)[0] and al.availability_low(250, 100, 99, 200)[0]

@@ -47,7 +47,9 @@ Ein Fenster für einen Standort deckt nur dessen Leitungen und Probe ab, eines f
   <div><label for="{{ k }}">{{ m[1] }}</label>
   {% if k == 'alert_enabled' %}<select id="{{ k }}" name="{{ k }}"><option value="1" {% if settings[k] == '1' %}selected{% endif %}>ja</option><option value="0" {% if settings[k] != '1' %}selected{% endif %}>nein</option></select>
   {% else %}<input type="text" id="{{ k }}" name="{{ k }}" value="{{ settings[k] }}">{% endif %}
-  {% if m[2] %}<div class="muted">{{ m[2] }}{% if k == 'alert_stale_min' %} (derzeit {{ stale_auto }} min){% endif %}</div>{% endif %}</div>
+  {% if m[2] %}<div class="muted">{{ m[2] }}{% if k == 'alert_stale_min' %} (derzeit {{ stale_auto }} min){% endif %}</div>{% endif %}
+  {% if k == 'alert_avail_pct' and avail_effect %}<div class="muted">Bei {{ settings.alert_avail_hours }} h macht ein Fehlschlag aus:
+    {% for e in avail_effect %}{{ e.network }} {{ '%.2f'|format(e.one_fail)|replace('.', ',') }} %{% if e.one_fail >= 100 - (settings.alert_avail_pct|float) %} <span class="bad">(ein einziger Fehlschlag löst aus)</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}</div>
 {% endfor %}
 </div>
 <p class="actions"><button type="submit">Speichern</button></p></form>

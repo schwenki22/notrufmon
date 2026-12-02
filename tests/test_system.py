@@ -227,6 +227,8 @@ def test_alerting_web_ui(server):
                         "VALUES ('line:999', 'Ettelbruck – POST Mobil', true, now(), '2 Tests in Folge nicht OK')")
     index = _get(base, "/admin/")
     assert "Offene Störungen (1)" in index and "Ettelbruck – POST Mobil" in index
+    page = _get(base, "/admin/alerting")
+    assert "macht ein Fehlschlag aus" in page and "Verfügbarkeit: mindestens Tests" in page
 
 
 def test_report_pages(server):

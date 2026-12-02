@@ -60,7 +60,9 @@ SETTINGS = {  # key: (default, label, help)
     "alert_network_sites": ("2", "Netzstörung ab Standorten",
                             "Ist dasselbe Netz an so vielen Standorten gestört, kommt eine Meldung „Netzstörung“"),
     "alert_avail_pct": ("99", "Verfügbarkeit je Netz unter (%)", "0 = aus. Gleitend über den Zeitraum darunter"),
-    "alert_avail_hours": ("24", "Verfügbarkeit: Zeitraum (h)", "Standard 24"),
+    "alert_avail_hours": ("24", "Verfügbarkeit: Zeitraum (h)", "Standard 24; länger = unempfindlicher"),
+    "alert_avail_min_tests": ("20", "Verfügbarkeit: mindestens Tests",
+                              "weniger gezählte Tests im Zeitraum (z. B. neues Netz): kein Alarm"),
     "alert_offline_min": ("15", "Probe offline nach (min)", "ohne Lebenszeichen der Probe"),
     "alert_stale_min": ("0", "Keine Testergebnisse nach (min)", "0 = automatisch: dreimal das Prüfintervall"),
     "alert_escalate_to": ("", "Erinnerung an", "zweiter Empfängerkreis, leer = keine Erinnerung"),
@@ -68,7 +70,7 @@ SETTINGS = {  # key: (default, label, help)
     "report_to": ("", "Monatsbericht an", "PDF des Vormonats am Monatsanfang; leer = kein Versand"),
 }
 OPTIONAL_ADDRESSES = ("alert_to", "alert_escalate_to", "report_to")
-MIN_AVAIL_TESTS = 20                     # fewer counted tests in the window: no availability alarm
+MIN_AVAIL_TESTS = 20                     # default: fewer counted tests in the window -> no availability alarm
 
 SMTP_KEYS = ("smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "smtp_from")
 
@@ -139,7 +141,8 @@ def parse_settings(form: dict) -> dict:
            "report_to": _addresses(form.get("report_to"), "Monatsbericht an")}
     for k, lo, hi, typ in (("alert_fail_tests", 1, 20, int), ("alert_fail_min", 0, 1440, int),
                            ("alert_network_sites", 2, 100, int), ("alert_avail_pct", 0, 100, float),
-                           ("alert_avail_hours", 1, 24 * 31, int), ("alert_offline_min", 5, 1440, int),
+                           ("alert_avail_hours", 1, 24 * 31, int), ("alert_avail_min_tests", 1, 100000, int),
+                           ("alert_offline_min", 5, 1440, int),
                            ("alert_stale_min", 0, 1440, int), ("alert_escalate_min", 0, 7 * 1440, int)):
         raw = str(form.get(k) or SETTINGS[k][0]).replace(",", ".").strip()
         try:
@@ -149,6 +152,17 @@ def parse_settings(form: dict) -> dict:
         if not lo <= v <= hi:
             raise ValueError(f"{SETTINGS[k][1]}: erlaubt {lo:g} bis {hi:g}")
         out[k] = str(int(v)) if typ is int else f"{v:g}"
+    return out
+
+
+def availability_effect(lines_per_network: dict[str, int], hours: float, interval_s: float) -> list[dict]:
+    """How much one failed test weighs in the availability window, per network - shown next to
+    the threshold so that a too sensitive setting is visible when it is made."""
+    out = []
+    for net, n_lines in sorted(lines_per_network.items()):
+        tests = int(n_lines * hours * 3600 / interval_s)
+        if tests:
+            out.append({"network": net, "lines": n_lines, "tests": tests, "one_fail": 100.0 / tests})
     return out
 
 
@@ -402,7 +416,7 @@ class Alerter:
         for net in self._known_keys("avail:") - {r["network"] for r in rows}:
             out.append(Obs(f"avail:{net}", f"Netz {net}", False, network=net))   # no tests left: not low
         for r in rows:
-            low, val = availability_low(r["n"], r["ok"], pct)
+            low, val = availability_low(r["n"], r["ok"], pct, int(float(s["alert_avail_min_tests"])))
             out.append(Obs(f"avail:{r['network']}", f"Netz {r['network']}", low, now,
                            f"Verfügbarkeit {val:.2f} % über {hours} h (Schwelle {pct:g} %, "
                            f"{r['ok']} von {r['n']} Tests OK)" if low else "", None, r["network"]))
