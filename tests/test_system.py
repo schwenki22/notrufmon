@@ -18,7 +18,7 @@ psycopg = pytest.importorskip("psycopg")
 uvicorn = pytest.importorskip("uvicorn")
 
 DSN = os.environ.get("NOTRUFMON_TEST_DSN", "postgresql://notrufmon:notrufmon@127.0.0.1:5432/notrufmon_test")
-TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings"]
+TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings", "alert_state", "alert_log", "maintenance"]
 
 
 def _free_port() -> int:
@@ -193,3 +193,37 @@ def test_gateway_config_and_gsm_result(server):
                                                "sip_domain": "192.168.5.150", "username": "post",
                                                "kind": "mobile", "gsm_port": "", "enabled": "1"})
     assert s.line(mob["id"])["gsm_port"] is None                    # clearing the port works
+
+
+def test_alerting_web_ui(server):
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from notrufmon.server import alerter as al
+    base, appmod = server
+    s = appmod.store()
+    _post(base, "/admin/alerting", {"alert_enabled": "1", "alert_to": "leitstelle@test; noc@test",
+                                    "alert_fail_tests": "3", "alert_avail_pct": "98,5"})
+    v = al.load_settings(s)
+    assert v["alert_to"] == "leitstelle@test, noc@test" and v["alert_fail_tests"] == "3" and v["alert_avail_pct"] == "98.5"
+    page = _post(base, "/admin/alerting", {"alert_to": "kein-mail"})
+    assert "ungültige E-Mail-Adresse" in page
+    _post(base, "/admin/alerting/smtp", {"smtp_host": "smtp.leitstelle.lu", "smtp_security": "ssl",
+                                         "smtp_from": "notruf@leitstelle.lu", "smtp_username": "noc",
+                                         "smtp_password": "Mail-Geheim-1"})
+    smtp = al.smtp_settings(appmod.cfg(), s)
+    assert smtp["host"] == "smtp.leitstelle.lu" and smtp["port"] == 465 and smtp["password"] == "Mail-Geheim-1"
+    lux = dt.datetime.now(ZoneInfo("Europe/Luxembourg"))
+    _post(base, "/admin/maintenance/new", {"start": (lux - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                                          "end": (lux + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                                          "site_id": "ettelbruck", "network": "POST", "note": "Kernnetz"})
+    page = _get(base, "/admin/alerting")
+    assert "Kernnetz" in page and "läuft" in page and "smtp.leitstelle.lu" in page and "Mail-Geheim-1" not in page
+    wid = appmod.db().query("SELECT id FROM maintenance")[0]["id"]
+    _post(base, f"/admin/maintenance/{wid}/end", {})
+    assert "vorbei" in _get(base, "/admin/alerting")
+    _post(base, f"/admin/maintenance/{wid}/delete", {})
+    assert not appmod.db().query("SELECT id FROM maintenance")
+    appmod.db().execute("INSERT INTO alert_state (key, title, active, since, detail) "
+                        "VALUES ('line:999', 'Ettelbruck – POST Mobil', true, now(), '2 Tests in Folge nicht OK')")
+    index = _get(base, "/admin/")
+    assert "Offene Störungen (1)" in index and "Ettelbruck – POST Mobil" in index

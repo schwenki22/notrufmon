@@ -34,12 +34,15 @@ def _queries():
         for p in d["panels"]:
             for t in p.get("targets", []):
                 yield f"{name}:{p['title']}", t["rawSql"]
+        for a in d["annotations"]["list"]:
+            yield f"{name}:annotation:{a['name']}", a["target"]["rawSql"]
 
 
 def _expand(sql: str, network: str, site: str) -> str:
     """What Grafana's PostgreSQL macros turn into (enough to check syntax and grants)."""
     sql = re.sub(r"\$__timeFilter\(([^)]+)\)", r"\1 BETWEEN now() - interval '30 days' AND now()", sql)
     sql = re.sub(r"\$__timeGroupAlias\(([^,]+),[^)]+\)", r"date_trunc('hour', \1) AS time", sql)
+    sql = sql.replace("$__timeFrom()", "(now() - interval '30 days')").replace("$__timeTo()", "now()")
     return sql.replace("$network", network).replace("$site", site)
 
 
@@ -64,7 +67,7 @@ def ro_conn():
 @pytest.mark.parametrize("network, site", [("'__all'", "'__all'"), ("'POST', 'VoIP A'", "'ettelbruck'")])
 def test_queries_run_read_only(ro_conn, network, site):
     queries = list(_queries())
-    assert len(queries) >= 12
+    assert len(queries) >= 16
     for where, sql in queries:
         try:
             ro_conn.execute(_expand(sql, network, site)).fetchall()

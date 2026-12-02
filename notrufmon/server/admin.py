@@ -96,8 +96,10 @@ def admin_root() -> RedirectResponse:
 @router.get("/", response_class=HTMLResponse)
 async def index(msg: str = "", err: str = "") -> HTMLResponse:
     def load():
-        return [{"site": x, **_overview(x["id"])} for x in _app().store().sites()]
-    return _render("index.html", items=await run_in_threadpool(load), msg=msg, err=err)
+        from .alerter import active_alerts
+        return [{"site": x, **_overview(x["id"])} for x in _app().store().sites()], active_alerts(_app().db())
+    items, alarms = await run_in_threadpool(load)
+    return _render("index.html", items=items, alarms=alarms, msg=msg, err=err)
 
 
 @router.get("/sites/new", response_class=HTMLResponse)
@@ -224,3 +226,124 @@ async def tests_page() -> HTMLResponse:
     tests = await run_in_threadpool(s.recent_tests, None, 200)
     unmatched = await run_in_threadpool(s.unmatched_calls, 30)
     return _render("tests.html", tests=tests, unmatched=unmatched)
+
+
+# ----------------------------------------------------------------------------- alerting & maintenance
+def _parse_local(value: str) -> dt.datetime:
+    """'2026-11-25T08:00' (datetime-local, local time) -> aware UTC datetime."""
+    try:
+        naive = dt.datetime.fromisoformat((value or "").strip().replace(" ", "T"))
+    except ValueError:
+        raise ValueError(f"ungültige Zeitangabe: {value!r}") from None
+    if naive.tzinfo is None:
+        naive = naive.replace(tzinfo=local_tz())
+    return naive.astimezone(dt.timezone.utc)
+
+
+def _alerting_ctx() -> dict:
+    from . import alerter
+    db, s = _app().db(), _app().store()
+    now = dt.datetime.now(dt.timezone.utc)
+    sites = s.sites()
+    smtp = alerter.smtp_settings(_app().cfg(), s)
+    return {"settings": alerter.load_settings(s), "meta": alerter.SETTINGS, "smtp": smtp,
+            "smtp_form": {k: s.get_setting(k) or "" for k in alerter.SMTP_KEYS if k != "smtp_password"},
+            "smtp_pw_set": bool(s.get_setting("smtp_password")), "smtp_ready": alerter.smtp_ready(smtp),
+            "active": alerter.active_alerts(db), "log": alerter.recent_log(db, 40),
+            "windows": alerter.windows(db, include_past=True, limit=30), "now": now,
+            "networks": s.networks(), "sites": sites, "names": {x["id"]: x["name"] for x in sites},
+            "stale_auto": round(3 * float(_app().cfg().schedule["interval_s"]) / 60),
+            "default_start": now.astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M"),
+            "default_end": (now + dt.timedelta(hours=2)).astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M")}
+
+
+@router.get("/alerting", response_class=HTMLResponse)
+async def alerting_page(msg: str = "", err: str = "") -> HTMLResponse:
+    ctx = await run_in_threadpool(_alerting_ctx)
+    return _render("alerting.html", msg=msg, err=err, **ctx)
+
+
+async def _save_settings(values: dict) -> None:
+    def save():
+        for k, v in values.items():
+            _app().store().set_setting(k, v)
+    await run_in_threadpool(save)
+
+
+@router.post("/alerting")
+async def alerting_save(request: Request):
+    from . import alerter
+    _check_origin(request)
+    try:
+        values = alerter.parse_settings(dict(await request.form()))
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    await _save_settings(values)
+    log.info("admin: alerting settings saved")
+    return _redirect("/alerting", msg="Einstellungen gespeichert.")
+
+
+@router.post("/alerting/smtp")
+async def alerting_smtp(request: Request):
+    from . import alerter
+    _check_origin(request)
+    try:
+        values = alerter.parse_smtp(dict(await request.form()))
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    await _save_settings(values)
+    log.info("admin: mail server settings saved (%s)", values.get("smtp_host") or "cleared")
+    return _redirect("/alerting", msg="Mailserver gespeichert – jetzt „Testmail senden“."
+                     if values.get("smtp_host") else "Mailserver entfernt.")
+
+
+@router.post("/alerting/test")
+async def alerting_test(request: Request):
+    from . import alerter
+    _check_origin(request)
+    s = await run_in_threadpool(alerter.load_settings, _app().store())
+    to = alerter.recipients(s["alert_to"])
+    if not to:
+        return _redirect("/alerting", err="Keine Empfänger eingetragen.")
+    body = ("Testmail von notrufmon (Verfügbarkeitsüberwachung Notruf 112).\n\n"
+            "Wenn diese Nachricht ankommt, funktioniert der Versand. Alarme kommen erst nach den eingestellten "
+            "Schwellwerten (Weboberfläche → Alarmierung).\n")
+    try:
+        smtp = await run_in_threadpool(alerter.smtp_settings, _app().cfg(), _app().store())
+        await run_in_threadpool(alerter.send_mail, smtp, to, f"{alerter.PREFIX} Testmail", body)
+    except Exception as e:
+        log.warning("admin: test mail failed: %s", e)
+        return _redirect("/alerting", err=f"Versand fehlgeschlagen: {e}")
+    log.info("admin: test mail sent to %s", ", ".join(to))
+    return _redirect("/alerting", msg=f"Testmail an {', '.join(to)} gesendet.")
+
+
+@router.post("/maintenance/new")
+async def maintenance_new(request: Request):
+    from . import alerter
+    _check_origin(request)
+    form = dict(await request.form())
+    try:
+        start, end = _parse_local(form.get("start")), _parse_local(form.get("end"))
+        await run_in_threadpool(alerter.add_window, _app().db(), start, end, form.get("site_id") or None,
+                                form.get("network") or None, form.get("note") or "")
+    except ValueError as e:
+        return _redirect("/alerting", err=str(e))
+    log.info("admin: maintenance window %s - %s (%s/%s)", start, end, form.get("site_id"), form.get("network"))
+    return _redirect("/alerting", msg="Wartungsfenster eingetragen.")
+
+
+@router.post("/maintenance/{wid}/end")
+async def maintenance_end(request: Request, wid: int):
+    from . import alerter
+    _check_origin(request)
+    await run_in_threadpool(alerter.end_window, _app().db(), wid)
+    return _redirect("/alerting", msg="Wartungsfenster beendet.")
+
+
+@router.post("/maintenance/{wid}/delete")
+async def maintenance_delete(request: Request, wid: int):
+    from . import alerter
+    _check_origin(request)
+    await run_in_threadpool(alerter.delete_window, _app().db(), wid)
+    return _redirect("/alerting", msg="Wartungsfenster gelöscht.")

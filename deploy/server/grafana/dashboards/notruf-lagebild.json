@@ -1,4 +1,7 @@
 {
+  "annotations": {
+    "list": []
+  },
   "uid": "notruf-lagebild",
   "title": "Notruf 112 – Lagebild",
   "description": "Zustand je Netz, Leitung und Probe",
@@ -160,6 +163,148 @@
     },
     {
       "type": "table",
+      "title": "Offene Störungen",
+      "description": "Wie in der Weboberfläche unter Alarmierung. „Technik“ betrifft die Messung, nicht die 112.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT since AS \"seit\", title AS \"Was\", CASE WHEN split_part(key, ':', 1) IN ('measure', 'probe', 'results', 'system') THEN 'Technik' ELSE 'Notruf 112' END AS \"Art\", detail AS \"Details\" FROM alert_state WHERE active ORDER BY since"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Art"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Notruf 112": {
+                        "color": "red",
+                        "index": 0
+                      },
+                      "Technik": {
+                        "color": "blue",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 14,
+        "h": 6
+      }
+    },
+    {
+      "type": "table",
+      "title": "Wartungsfenster",
+      "description": "Laufende und geplante Wartungsfenster: in dieser Zeit wird nicht alarmiert.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notrufmon-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT start_at AS \"Beginn\", end_at AS \"Ende\", coalesce(site_id, 'alle') AS \"Standort\", coalesce(network, 'alle') AS \"Netz\", note AS \"Notiz\", CASE WHEN start_at <= now() THEN 'läuft' ELSE 'geplant' END AS \"Status\" FROM maintenance WHERE end_at > now() ORDER BY start_at"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY HH:mm"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notrufmon-pg"
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 14,
+        "y": 5,
+        "w": 10,
+        "h": 6
+      }
+    },
+    {
+      "type": "table",
       "title": "Aktueller Zustand je Leitung",
       "description": "Letzter Test jeder aktiven Leitung, unabhängig vom gewählten Zeitraum.",
       "targets": [
@@ -253,10 +398,10 @@
         "type": "grafana-postgresql-datasource",
         "uid": "notrufmon-pg"
       },
-      "id": 2,
+      "id": 4,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 11,
         "w": 24,
         "h": 9
       }
@@ -344,10 +489,10 @@
         "type": "grafana-postgresql-datasource",
         "uid": "notrufmon-pg"
       },
-      "id": 3,
+      "id": 5,
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 20,
         "w": 12,
         "h": 8
       }
@@ -447,10 +592,10 @@
         "type": "grafana-postgresql-datasource",
         "uid": "notrufmon-pg"
       },
-      "id": 4,
+      "id": 6,
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 20,
         "w": 12,
         "h": 8
       }

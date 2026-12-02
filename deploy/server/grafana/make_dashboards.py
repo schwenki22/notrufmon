@@ -114,8 +114,28 @@ def variables() -> list:
     ]
 
 
-def dashboard(uid: str, title: str, board: Board, time_from: str, refresh: str, desc: str) -> dict:
-    return {"uid": uid, "title": title, "description": desc, "tags": ["notruf", "112"], "timezone": TZ,
+TECH_KEYS = "('measure', 'probe', 'results', 'system')"
+
+
+def annotations() -> list:
+    def anno(name, color, sql):
+        return {"datasource": DS, "enable": True, "iconColor": color, "name": name,
+                "target": {"refId": "Anno", "editorMode": "code", "format": "table", "rawQuery": True,
+                           "rawSql": " ".join(sql.split())}}
+    return [
+        anno("Wartung", "orange",
+             "SELECT start_at AS time, end_at AS timeend, 'Wartung: ' || coalesce(nullif(note, ''), '–') || ' ('"
+             " || coalesce(site_id, 'alle Standorte') || ', ' || coalesce(network, 'alle Netze') || ')' AS text, "
+             "'Wartung' AS tags FROM maintenance WHERE start_at < $__timeTo() AND end_at > $__timeFrom()"),
+        anno("Alarme", "red",
+             "SELECT time, text, CASE kind WHEN 'alarm' THEN 'Alarm' ELSE 'Behoben' END AS tags FROM alert_log "
+             "WHERE $__timeFilter(time) AND kind IN ('alarm', 'ok')"),
+    ]
+
+
+def dashboard(uid: str, title: str, board: Board, time_from: str, refresh: str, desc: str,
+              annos: bool = False) -> dict:
+    return {"annotations": {"list": annotations() if annos else []},"uid": uid, "title": title, "description": desc, "tags": ["notruf", "112"], "timezone": TZ,
             "editable": False, "graphTooltip": 1, "refresh": refresh, "schemaVersion": 39, "version": 1,
             "time": {"from": time_from, "to": "now"}, "templating": {"list": variables()},
             "links": [{"title": "Weboberfläche", "url": "/admin/", "type": "link", "targetBlank": False},
@@ -133,6 +153,24 @@ def lagebild() -> dict:
         f"WHERE {FILTER} GROUP BY t.network ORDER BY t.network",
         "OK-Anteil der gezählten Tests im gewählten Zeitraum; „Probe gestört“ zählt nicht. "
         "Rot unter 99 %, gelb unter 99,9 %."), h=5)
+    b.add(table(
+        "Offene Störungen",
+        f"SELECT since AS \"seit\", title AS \"Was\", CASE WHEN split_part(key, ':', 1) IN {TECH_KEYS} "
+        f"THEN 'Technik' ELSE 'Notruf 112' END AS \"Art\", detail AS \"Details\" FROM alert_state "
+        f"WHERE active ORDER BY since",
+        "Wie in der Weboberfläche unter Alarmierung. „Technik“ betrifft die Messung, nicht die 112.",
+        result_col=None, extra_overrides=[{"matcher": {"id": "byName", "options": "Art"}, "properties": [
+            {"id": "mappings", "value": [{"type": "value", "options": {
+                "Notruf 112": {"color": "red", "index": 0}, "Technik": {"color": "blue", "index": 1}}}]},
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}}]}]), w=14, h=6, newline=False)
+    b.add(table(
+        "Wartungsfenster",
+        "SELECT start_at AS \"Beginn\", end_at AS \"Ende\", coalesce(site_id, 'alle') AS \"Standort\", "
+        "coalesce(network, 'alle') AS \"Netz\", note AS \"Notiz\", "
+        "CASE WHEN start_at <= now() THEN 'läuft' ELSE 'geplant' END AS \"Status\" "
+        "FROM maintenance WHERE end_at > now() ORDER BY start_at",
+        "Laufende und geplante Wartungsfenster: in dieser Zeit wird nicht alarmiert.", result_col=None),
+        w=10, h=6, x=14)
     b.add(table(
         "Aktueller Zustand je Leitung",
         f"SELECT s.name AS \"Standort\", l.label AS \"Leitung\", l.network AS \"Netz\", "
@@ -215,7 +253,8 @@ def verlauf() -> dict:
         f"GROUP BY 1, 2 ORDER BY 1",
         "dBm", "Signalstärke laut Gateway beim Test (Yeastar, CSQ umgerechnet)."), w=12, h=8, x=12)
     return dashboard("notruf-verlauf", "Notruf 112 – Verlauf", b, "now-7d", "5m",
-                     "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf")
+                     "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf; Wartungen und Alarme "
+                     "als Markierung", annos=True)
 
 
 DASHBOARDS = {"notruf-lagebild.json": lagebild, "notruf-verlauf.json": verlauf}
