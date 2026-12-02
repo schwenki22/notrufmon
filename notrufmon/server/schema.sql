@@ -93,3 +93,12 @@ CREATE TABLE IF NOT EXISTS settings (
   key   text PRIMARY KEY,
   value text NOT NULL
 );
+
+-- 0.3: Yeastar gateway per site (TG API for the state of the GSM ports)
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS gw_host text;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS gw_api_port integer NOT NULL DEFAULT 5038;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS gw_api_user text;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS gw_api_password text NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS gsm_port integer;              -- mobile: GSM port of the SIM (1, 2, ...)
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS gsm_network text;              -- network the SIM was registered in
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS gsm_signal_dbm integer;

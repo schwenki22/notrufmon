@@ -13,10 +13,11 @@ from .db import Database
 from .results import normalize_number
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
-SITE_FIELDS = ("name", "region", "enabled")
+SITE_FIELDS = ("name", "region", "enabled", "gw_host", "gw_api_port", "gw_api_user", "gw_api_password")
 LINE_FIELDS = ("label", "kind", "network", "cli", "target", "enabled", "sip_domain", "sip_port", "sip_proxy",
-               "username", "password", "auth_username", "register", "position")
-KEEP_IF_EMPTY = ("password",)
+               "username", "password", "auth_username", "register", "position", "gsm_port")
+KEEP_IF_EMPTY = ("password", "gw_api_password")
+HOST_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}")
 KINDS = ("voip", "mobile")
 
 
@@ -43,6 +44,22 @@ def clean_site(data: dict, partial: bool = False) -> dict:
         out["region"] = str(data.get("region") or "").strip()[:80]
     if "enabled" in data:
         out["enabled"] = _bool(data["enabled"])
+    if "gw_host" in data:
+        h = str(data.get("gw_host") or "").strip()
+        if h and not HOST_RE.fullmatch(h):
+            raise ValidationError("Gateway: nur Hostname oder IP-Adresse")
+        out["gw_host"] = h or None
+    if data.get("gw_api_port") not in (None, ""):
+        try:
+            out["gw_api_port"] = int(data["gw_api_port"])
+        except ValueError:
+            raise ValidationError("API-Port: keine Zahl") from None
+        if not 1 <= out["gw_api_port"] <= 65535:
+            raise ValidationError("API-Port 1–65535")
+    if "gw_api_user" in data:
+        out["gw_api_user"] = str(data.get("gw_api_user") or "").strip()[:64] or None
+    if data.get("gw_api_password") not in (None, ""):
+        out["gw_api_password"] = str(data["gw_api_password"])[:128]
     return out
 
 
@@ -55,6 +72,16 @@ def clean_line(data: dict, country_code: str = "352", partial: bool = False) -> 
         v = v.strip() if isinstance(v, str) else v
         if k in ("enabled", "register"):
             out[k] = _bool(v)
+        elif k == "gsm_port":
+            if v in (None, ""):
+                out[k] = None
+                continue
+            try:
+                out[k] = int(v)
+            except ValueError:
+                raise ValidationError("GSM-Port: keine Zahl") from None
+            if not 1 <= out[k] <= 16:
+                raise ValidationError("GSM-Port 1–16")
         elif k in ("sip_port", "position"):
             if v in (None, ""):
                 continue
@@ -183,8 +210,12 @@ class Store:
             "config_version": site["updated_at"].isoformat(),
             "schedule": {"interval_s": int(schedule["interval_s"]), "call_s": float(schedule["call_s"]),
                          "gap_s": float(schedule["gap_s"]), "offset_s": offset},
+            "gateway": ({"host": site["gw_host"], "port": site["gw_api_port"], "user": site["gw_api_user"],
+                         "password": site["gw_api_password"]}
+                        if site.get("gw_host") and site.get("gw_api_user") else None),
             "lines": [{"id": ln["id"], "label": ln["label"], "kind": ln["kind"], "network": ln["network"],
                        "cli": ln["cli"], "target": ln["target"],
+                       "gsm_port": ln["gsm_port"] if ln["kind"] == "mobile" else None,
                        "account": {"username": ln["username"], "password": ln["password"],
                                    "auth_username": ln["auth_username"], "domain": ln["sip_domain"],
                                    "port": ln["sip_port"], "proxy": ln["sip_proxy"]},
@@ -194,13 +225,14 @@ class Store:
     # results ------------------------------------------------------------------
     def save_test(self, t: dict, site_id: str, line: dict | None) -> None:
         r, probe, call = t["result"], t.get("probe") or {}, t.get("call_in") or {}
+        gsm = probe.get("gsm") if isinstance(probe.get("gsm"), dict) else {}
         ts = dt.datetime.fromtimestamp(t["announced_at"], dt.timezone.utc)
         fin = dt.datetime.fromtimestamp(t.get("finished_at") or t["announced_at"], dt.timezone.utc)
         self.db.execute(
             """INSERT INTO tests (id, time, site_id, line_id, line_label, kind, network, expected_cli, result,
                  reason, available, counted, sip_code, setup_ms, delivered_cli, audio_up, audio_down,
-                 finished_at, probe, call_in)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 finished_at, probe, call_in, gsm_network, gsm_signal_dbm)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (id) DO NOTHING""",
             (t["id"], ts, site_id, t["line_id"], (line or {}).get("label"), (line or {}).get("kind"),
              (line or {}).get("network"), t["expected_cli"], r["result"], r["reason"], r["available"],
@@ -209,7 +241,9 @@ class Store:
              (call.get("rx") or {}).get("audio_ok") if call else None,
              (probe.get("rx") or {}).get("audio_ok") if probe.get("rx") else None,
              fin, json.dumps(probe, default=str) if probe else None,
-             json.dumps(call, default=str) if call else None))
+             json.dumps(call, default=str) if call else None,
+             str(gsm.get("network"))[:60] if gsm.get("network") else None,
+             gsm.get("signal_dbm") if isinstance(gsm.get("signal_dbm"), int) else None))
 
     def save_call_in(self, rec: dict) -> None:
         self.db.execute(

@@ -81,7 +81,9 @@ def _overview(sid: str) -> dict:
     s = _app().store()
     h = s.last_health(sid)
     seen, online = _age(h["time"] if h else None)
-    lines = [{"l": ln, "last": s.last_test(ln["id"]), "av": s.availability(ln["id"])} for ln in s.lines(sid)]
+    hl = {x.get("id"): x for x in ((h or {}).get("lines") or []) if isinstance(x, dict)}
+    lines = [{"l": ln, "last": s.last_test(ln["id"]), "av": s.availability(ln["id"]),
+              "gsm": (hl.get(ln["id"]) or {}).get("gsm")} for ln in s.lines(sid)]
     return {"health": h, "seen": seen, "online": online, "lines": lines}
 
 

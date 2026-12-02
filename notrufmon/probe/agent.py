@@ -10,6 +10,13 @@ one after another, schedule.gap_s apart:
   3. report the result (POST /report); kept in a local outbox while the server
      is unreachable
 
+Mobile lines with a GSM port: right after the announcement the probe reads the port's
+state from the Yeastar gateway (TG API). A port that is not ready (no SIM, module
+down) is reported as a probe fault without dialling. A SIM that is not registered is
+still dialled - an emergency call may go through in limited service, and if it does
+not, that is exactly the outage we measure. Network and signal go into the report and,
+every minute, into the sign of life.
+
 Plus: registration of the SIP lines that need it, a sign of life every minute,
 configuration changes (poll every 20 s, applied between tests, never mid-call)
 and the "test now" button of the web UI.
@@ -29,11 +36,13 @@ import urllib.request
 from .. import __version__
 from ..ua import Account, UserAgent
 from .outbox import Outbox
+from .yeastar import TGClient, TGError
 
 log = logging.getLogger("notrufmon.probe")
 POLL_S = 20
 HEALTH_S = 60
 UPLOAD_S = 15
+GSM_S = 60
 
 
 class Probe:
@@ -46,6 +55,7 @@ class Probe:
         self.cfg: dict | None = None
         self.uas: dict[int, UserAgent] = {}
         self.reg_state: dict[int, dict] = {}
+        self.gsm_state: dict[int, dict] = {}        # line id -> last state of its GSM port
         self.started = time.time()
         self.testcall = asyncio.Event()
         self._last_testcall: str | None = None
@@ -73,17 +83,26 @@ class Probe:
             log.warning("[%s] test skipped - server did not accept the announcement: %s", line["label"], e)
             return None
         tid = ann["test_id"]
-        log.info("[%s] test %s: calling %s for %.0f s", line["label"], tid, line["target"], call_s)
-        self.in_test = True
-        try:
-            res = await ua.call(line["target"], call_s)
-        except Exception as e:
-            log.exception("[%s] test call crashed", line["label"])
-            res = {"success": False, "reason": f"internal error: {e}", "error": f"Probe-Fehler: {e}"}
-        finally:
-            self.in_test = False
+        gsm = await self.gsm_before_call(line)
+        if gsm is not None and gsm.get("up") is False:
+            log.warning("[%s] test %s: GSM port %s not ready (%s) - not dialling", line["label"], tid,
+                        line["gsm_port"], gsm.get("status"))
+            res = {"success": False, "reason": "GSM-Port nicht bereit",
+                   "error": f"GSM-Port {line['gsm_port']} nicht bereit: {gsm.get('status') or 'unbekannt'}"}
+        else:
+            log.info("[%s] test %s: calling %s for %.0f s", line["label"], tid, line["target"], call_s)
+            self.in_test = True
+            try:
+                res = await ua.call(line["target"], call_s)
+            except Exception as e:
+                log.exception("[%s] test call crashed", line["label"])
+                res = {"success": False, "reason": f"internal error: {e}", "error": f"Probe-Fehler: {e}"}
+            finally:
+                self.in_test = False
         report = {k: res.get(k) for k in ("success", "sip_code", "reason", "pdd_ms", "setup_ms", "duration_s",
                                            "bye_by", "dropped", "codec", "started_at", "rx", "error")}
+        if gsm is not None:
+            report["gsm"] = gsm
         if line.get("register") and not self.reg_state.get(line["id"], {}).get("ok") and not res.get("success"):
             report["error"] = report.get("error") or "SIP-Leitung nicht registriert"
         rx = res.get("rx") or {}
@@ -91,6 +110,45 @@ class Probe:
                  res.get("sip_code"), rx.get("audio_ok"))
         await self.send_report(tid, report)
         return report
+
+    # gateway ---------------------------------------------------------------------
+    def gateway(self) -> TGClient | None:
+        g = (self.cfg or {}).get("gateway")
+        if not g or not g.get("host"):
+            return None
+        return TGClient(g["host"], g.get("user") or "", g.get("password") or "", g.get("port") or 5038)
+
+    def gsm_lines(self) -> list[dict]:
+        return [ln for ln in (self.cfg or {}).get("lines", []) if ln.get("kind") == "mobile" and ln.get("gsm_port")]
+
+    async def read_gsm(self, lines: list[dict]) -> dict[int, dict]:
+        """State of the GSM ports of the given lines, keyed by line id. Never raises:
+        an unreachable gateway gives {"error": ...} - it must not stop the test calls."""
+        gw = self.gateway()
+        if gw is None or not lines:
+            return {}
+        try:
+            ports = await gw.ports([ln["gsm_port"] for ln in lines])
+        except TGError as e:
+            out = {ln["id"]: {"port": ln["gsm_port"], "error": str(e)} for ln in lines}
+        else:
+            out = {ln["id"]: ports[int(ln["gsm_port"])] for ln in lines}
+        self.gsm_state.update(out)
+        return out
+
+    async def gsm_before_call(self, line: dict) -> dict | None:
+        if line.get("kind") != "mobile" or not line.get("gsm_port") or self.gateway() is None:
+            return None
+        st = (await self.read_gsm([line])).get(line["id"])
+        if st and st.get("error"):
+            log.warning("[%s] gateway status not available: %s", line["label"], st["error"])
+        return st
+
+    async def gsm_monitor(self) -> None:
+        while True:
+            if not self.in_test:                       # leave the gateway alone while a call runs
+                await self.read_gsm(self.gsm_lines())
+            await asyncio.sleep(GSM_S)
 
     async def send_report(self, tid: str, report: dict) -> None:
         try:
@@ -152,7 +210,8 @@ class Probe:
 
     async def health(self) -> None:
         while True:
-            lines = [{"id": lid, **self.reg_state.get(lid, {"ok": None})} for lid in self.uas]
+            lines = [{"id": lid, **self.reg_state.get(lid, {"ok": None}),
+                      **({"gsm": self.gsm_state[lid]} if lid in self.gsm_state else {})} for lid in self.uas]
             ip = next((ua.local_ip for ua in self.uas.values()), None)
             try:
                 await self.http("POST", "/api/v1/probe/health", {
@@ -188,6 +247,8 @@ class Probe:
                 self.uas[line["id"]] = ua
                 if line.get("register"):
                     tasks.append(asyncio.ensure_future(self.registration(line, ua)))
+            if self.gateway() is not None and self.gsm_lines():
+                tasks.append(asyncio.ensure_future(self.gsm_monitor()))
             tasks.append(asyncio.ensure_future(self.cycles()))
             await asyncio.gather(*tasks)
         finally:
@@ -196,7 +257,7 @@ class Probe:
             await asyncio.gather(*tasks, return_exceptions=True)
             for ua in self.uas.values():
                 await ua.close()
-            self.uas, self.reg_state = {}, {}
+            self.uas, self.reg_state, self.gsm_state = {}, {}, {}
 
     async def run(self, stop: asyncio.Event) -> None:
         bg = [asyncio.ensure_future(self.uploader()), asyncio.ensure_future(self.health())]

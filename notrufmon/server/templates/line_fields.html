@@ -14,6 +14,10 @@
   <div><label for="username">SIP-Benutzer</label><input type="text" id="username" name="username" value="{{ line.username or '' }}" required></div>
   <div><label for="password">SIP-Passwort</label><input type="password" id="password" name="password" autocomplete="new-password" placeholder="{% if line.id %}leer lassen = unverändert{% endif %}"></div>
   <div><label for="auth_username">Registrierungsname</label><input type="text" id="auth_username" name="auth_username" value="{{ line.auth_username or '' }}" placeholder="nur wenn abweichend"></div>
+  <div><label for="gsm_port">GSM-Port am Gateway</label><select id="gsm_port" name="gsm_port">
+    <option value="" {% if not line.gsm_port %}selected{% endif %}>– (VoIP)</option>
+    {% for p in range(1, 5) %}<option value="{{ p }}" {% if line.gsm_port == p %}selected{% endif %}>Port {{ p }}</option>{% endfor %}</select>
+    <div class="muted">Mobilfunk: Steckplatz der SIM (TG200: 1 oder 2) – für Netz und Signal</div></div>
   <div><label>Optionen</label>
     <label style="font-weight:normal"><input type="checkbox" name="register" value="1" {% if line.register %}checked{% endif %}> registrieren (aus = Gateway/Trunk ohne REGISTER)</label>
     <label style="font-weight:normal"><input type="checkbox" name="enabled" value="1" {% if line.enabled %}checked{% endif %}> aktiv</label></div>

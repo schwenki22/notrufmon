@@ -24,8 +24,9 @@ sudo chgrp 991 config.yaml && chmod 640 config.yaml && docker compose up -d --bu
 ```
 
 Firewall der VM: TCP 443 (Probes, Browser); von den `allowed_sources` UDP 5060
-(SIP) und UDP 21000–21999 (RTP). Die Datenbank läuft auf Port 5433, damit sie
-neben einer voipmon-Installation auf derselben VM laufen kann.
+(SIP) und UDP 21000–21999 (RTP). Die Datenbank lauscht nur auf 127.0.0.1:5433
+(nicht 5432, damit sie mit keiner anderen PostgreSQL-Instanz auf der VM kollidiert).
+Der Server ist eigenständig und braucht keine weitere Software.
 
 Weboberfläche: `https://<domain>/admin/`
 
@@ -34,13 +35,54 @@ Weboberfläche: `https://<domain>/admin/`
 1. *Neuer Standort* → Token und Installationsbefehl notieren (nur einmal angezeigt).
 2. Beim Standort *Leitung hinzufügen*, je Netz eine:
    - **Mobilfunk:** SIP-Server = IP-Adresse des Yeastar-Gateways, Benutzer/Passwort
-     des SIP-Kontos auf dem Gateway, das auf den GSM-Port der jeweiligen SIM routet.
+     des SIP-Kontos auf dem Gateway, das auf den GSM-Port der jeweiligen SIM routet,
+     dazu der GSM-Port (siehe „Yeastar TG200 einrichten“).
      Registriert sich die Probe nicht am Gateway (IP-Trunk), „registrieren“ abwählen.
    - **VoIP:** SIP-Server, Benutzer und Passwort des Anschlusses beim Anbieter.
    - **Testrufnummer:** die Nummer, die bei der Leitstelle ankommen muss und dort
      für die Umleitung hinterlegt ist (bei Mobilfunk die Nummer der SIM).
    - **Gewählte Nummer:** 112. Für Tests im Labor eine normale Testnummer, die auf
      den Server zeigt.
+
+## Yeastar TG200 einrichten
+
+Ein TG200 hat zwei SIM-Steckplätze (GSM-Port 1 und 2), also zwei Mobilfunknetze je
+Standort. Die Probe nutzt das Gateway auf zwei Wegen:
+
+- **Anrufe:** per SIP, wie eine VoIP-Leitung. Für jede SIM ein eigenes SIP-Konto bzw.
+  einen eigenen VoIP-Trunk auf dem Gateway anlegen und per Wegleitung (VoIP → Mobilfunk)
+  fest auf den GSM-Port dieser SIM legen. Sonst wählt das Gateway einen beliebigen
+  freien Port und es wird das falsche Netz geprüft.
+- **Status:** über die TG-API (TCP 5038): Ist der Port bereit, in welchem Netz ist die
+  SIM eingebucht, wie stark ist das Signal.
+
+Am Gateway:
+
+1. Feste IP-Adresse im Netz der Probe.
+2. SIP-Konten bzw. Trunks und Wegleitung wie oben, je SIM eines.
+3. API aktivieren (Menü „API“ in den Einstellungen, je nach Firmware an anderer
+   Stelle): Benutzer, Passwort, als erlaubte IP nur die Probe.
+4. PIN-Abfrage der SIMs abschalten, Sprachdienst (VoLTE) für das jeweilige Netz aktiv.
+
+In der Weboberfläche:
+
+- **Standort → Einstellungen:** Gateway-IP, API-Port (5038), API-Benutzer und -Passwort.
+- **Leitung (Mobilfunk):** SIP-Server = Gateway-IP, SIP-Konto der SIM,
+  **GSM-Port** = Steckplatz der SIM.
+
+Verhalten der Probe bei Mobilfunk-Leitungen: Nach der Ankündigung fragt sie den Port
+ab. Ist der Port nicht bereit (keine SIM, Modul aus), wählt sie nicht und meldet
+„Probe gestört“. Ist die SIM nur nicht eingebucht, wählt sie trotzdem: Ein Notruf kann
+auch ohne Einbuchung durchgehen, und wenn nicht, ist genau das der Ausfall. Ist die API
+nicht erreichbar, wird normal gewählt; Netz und Signal fehlen dann beim Ergebnis.
+
+Prüfen von der Probe aus (Ausgabe bitte bei Abweichungen an die Entwicklung):
+
+```bash
+printf 'Action: Login\r\nUsername: API-BENUTZER\r\nSecret: API-PASSWORT\r\n\r\nAction: smscommand\r\ncommand: gsm show span 2\r\n\r\nAction: Logoff\r\n\r\n' | nc -q 3 GATEWAY-IP 5038
+```
+
+`gsm show span 2` ist GSM-Port 1, `gsm show span 3` ist GSM-Port 2.
 
 ## Probe (Raspberry Pi 4, Raspberry Pi OS Lite 64-bit)
 
