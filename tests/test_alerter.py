@@ -130,7 +130,8 @@ def eng():
             for m in (47, 32, 17):
                 _test(env, sid, net, "ok", m)
     assert a.step() == 0 and sent == []
-    return env
+    yield env
+    db.close()
 
 
 def _test(env, sid, net, result, minutes_ago):

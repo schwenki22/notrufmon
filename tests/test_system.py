@@ -227,3 +227,21 @@ def test_alerting_web_ui(server):
                         "VALUES ('line:999', 'Ettelbruck – POST Mobil', true, now(), '2 Tests in Folge nicht OK')")
     index = _get(base, "/admin/")
     assert "Offene Störungen (1)" in index and "Ettelbruck – POST Mobil" in index
+
+
+def test_report_pages(server):
+    base, appmod = server
+    page = _get(base, "/admin/reports?preset=this_month")
+    assert "Verfügbarkeitsbericht" in page and "Je Netz" in page and "VoIP A" in page and "Ausfälle" in page
+    assert "/admin/reports/pdf?" in page
+    with urllib.request.urlopen(base + "/admin/reports/pdf?preset=this_month", timeout=30) as r:
+        assert r.headers["Content-Type"] == "application/pdf" and r.read(4) == b"%PDF"
+        assert "notruf112-verfuegbarkeit-" in r.headers["Content-Disposition"]
+    with urllib.request.urlopen(base + "/admin/reports/csv?preset=7d&network=VoIP+A", timeout=30) as r:
+        text = r.read().decode("utf-8-sig")
+        assert text.startswith("Zeit;Standort;") and "VoIP Test" in text and "testanrufe" in \
+            r.headers["Content-Disposition"]
+    assert "Gesamtverfügbarkeit" in _get(base, "/admin/reports")                 # last month (empty) works too
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _get(base, "/admin/reports?first=2026-12-05&last=2026-12-01")
+    assert e.value.code == 400

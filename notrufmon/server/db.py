@@ -79,6 +79,12 @@ class Database:
                         raise
         return []
 
+    def close(self) -> None:
+        with self._lock:
+            if self._conn is not None and not self._conn.closed:
+                self._conn.close()
+            self._conn = None
+
     def ensure_schema(self) -> None:
         self.execute(SCHEMA.read_text())
 
