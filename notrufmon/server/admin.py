@@ -109,7 +109,11 @@ async def index(msg: str = "", err: str = "") -> HTMLResponse:
         from .alerter import active_alerts
         return [{"site": x, **_overview(x["id"])} for x in _app().store().sites()], active_alerts(_app().db())
     items, alarms = await run_in_threadpool(load)
-    return _render("index.html", items=items, alarms=alarms, msg=msg, err=err)
+    term = _app()._state.get("terminator")
+    reg = dict(term.reg_state) if term is not None and term.reg_state["configured"] else None
+    if reg:
+        reg["since_txt"] = _age(dt.datetime.fromtimestamp(reg["since"], dt.timezone.utc))[0]
+    return _render("index.html", items=items, alarms=alarms, reg=reg, msg=msg, err=err)
 
 
 @router.get("/sites/new", response_class=HTMLResponse)

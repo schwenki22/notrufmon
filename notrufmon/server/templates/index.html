@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Standorte</h1>
+{% if reg %}<div class="card {{ '' if reg.ok else 'err' }}"><b>Terminierung:</b>
+  {% if reg.ok %}<span class="ok">registriert</span>{% elif reg.ok is none %}<span class="muted">Registrierung läuft …</span>{% else %}<span class="bad">nicht registriert</span> <span class="muted">{{ reg.code or '' }} {{ reg.reason }}</span>{% endif %}
+  als <code>{{ reg.aor }}</code> {% if reg.ok is not none %}<span class="muted">· Zustand geändert {{ reg.since_txt }}</span>{% endif %}
+  {% if reg.ok is false %}<p class="muted">Solange die Registrierung fehlt, können keine Testanrufe ankommen; sie zählen als „Probe gestört“, nicht als Ausfall der 112.</p>{% endif %}</div>{% endif %}
 {% if alarms %}<div class="card err"><b>Offene Störungen ({{ alarms|length }})</b>
 <ul>{% for a in alarms %}<li>{{ a.title or a.key }}: {{ a.detail }} <span class="muted">seit {{ a.since|lt }}</span></li>{% endfor %}</ul>
 <a href="/admin/alerting">Alarmierung &amp; Wartung</a></div>{% endif %}

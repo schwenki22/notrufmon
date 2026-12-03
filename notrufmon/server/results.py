@@ -17,6 +17,9 @@ CLASSES = {
     "probe_error": "Probe gestört",       # measurement failed - not counted as 112 outage
 }
 AVAILABLE = {"ok"}
+# reason prefix of tests that could not arrive because the termination was not registered:
+# a fault of the test system, not of the probe and not of the 112
+TERMREG_REASON = "Terminierung nicht registriert"
 NOT_COUNTED = {"probe_error"}            # excluded from 112 availability, alarmed separately
 
 

@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
+import time
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -59,8 +61,24 @@ def registry() -> Registry:
     return _state["registry"]
 
 
+def _measurement_fault(t: dict) -> None:
+    """A test whose call could not arrive because the termination was not registered is a fault of
+    the measurement ("Probe gestört"), not an outage of the 112."""
+    from .results import TERMREG_REASON, _r
+    term = _state.get("terminator")
+    r = t.get("result") or {}
+    if term is None or r.get("result") not in ("not_delivered", "misrouted"):
+        return
+    if term.registration_down_during(t["announced_at"], t.get("finished_at") or time.time()):
+        st = term.reg_state
+        why = f"{st.get('code') or ''} {st.get('reason') or ''}".strip() or "keine Antwort"
+        t["result"] = _r("probe_error", f"{TERMREG_REASON} ({why}); "
+                                        f"eigentlich: {r.get('label')} {r.get('reason') or ''}".strip())
+
+
 def _save_result(t: dict) -> None:
     try:
+        _measurement_fault(t)
         store().save_test(t, t.get("site_id") or "", t.get("line"))
         r = t["result"]
         lvl = logging.INFO if r["result"] == "ok" else logging.WARNING
@@ -74,6 +92,13 @@ def _save_call(rec: dict) -> None:
         store().save_call_in(rec)
     except Exception:
         log.exception("could not store incoming call")
+
+
+def _save_registration(st: dict) -> None:
+    try:
+        store().set_setting("term_registration", json.dumps(st))
+    except Exception:
+        log.exception("could not store the registration state")
 
 
 def _in_thread(fn):
@@ -109,9 +134,12 @@ async def lifespan(_app: FastAPI):
                                   on_result=_in_thread(_save_result), on_call=_in_thread(_save_call))
     t = Terminator(registry(), int(term["listen_port"]), term["allowed_sources"], term["peer"],
                    term["local_ip"], term["public_ip"], int(term["rtp_port_min"]), int(term["rtp_port_max"]),
-                   float(term["answer_delay_s"]), float(term["max_call_s"]))
+                   float(term["answer_delay_s"]), float(term["max_call_s"]), register=term["register"],
+                   on_registration=_in_thread(_save_registration))
     await t.start()
     _state["terminator"] = t
+    if not t.reg_state["configured"]:                # no stale state for the alerter
+        await run_in_threadpool(_save_registration, dict(t.reg_state))
     sweeper = asyncio.ensure_future(_sweeper())
     log.info("notrufmon %s ready: termination on UDP %s", __version__, t.port)
     try:

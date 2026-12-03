@@ -346,3 +346,34 @@ def test_availability_effect_and_min_tests():
     with pytest.raises(ValueError):
         al.parse_settings({"alert_avail_min_tests": "0"})
     assert not al.availability_low(150, 100, 99, 200)[0] and al.availability_low(250, 100, 99, 200)[0]
+
+
+def test_failed_termination_registration_replaces_line_alarms(eng):
+    import json
+    import time
+    a, sent, store = eng["a"], eng["sent"], eng["store"]
+    store.set_setting("term_registration", json.dumps({"configured": True, "ok": False, "code": 403,
+                                                       "reason": "Forbidden", "aor": "sip:+35220999999@sip.test",
+                                                       "since": time.time() - 600}))
+    for sid in ("esch", "wiltz", "ettelbruck"):                   # the tests became measurement faults
+        for net in ("POST", "Orange"):
+            _test(eng, sid, net, "probe_error", 2)
+            _test(eng, sid, net, "probe_error", 1)
+    eng["db"].execute("UPDATE tests SET reason = 'Terminierung nicht registriert (403 Forbidden); eigentlich: "
+                      "Nicht zugestellt' WHERE result = 'probe_error'")
+    a.step()
+    assert len(sent) == 1 and "TECHNIK: Prüfsystem – Terminierung" in sent[0][1] and "403" in sent[0][2]
+    assert _keys(eng) == {"termreg"}                               # no measure:* / line:* flood
+    store.set_setting("term_registration", json.dumps({"configured": True, "ok": True, "since": time.time()}))
+    a.step()
+    assert "BEHOBEN: Prüfsystem – Terminierung" in sent[1][1]
+
+
+def test_measure_fault_skips_registration_losses():
+    reg = "Terminierung nicht registriert (403 Forbidden); eigentlich: Nicht zugestellt"
+    tests = _seq("probe_error", "probe_error", "ok")
+    for t in tests[:2]:
+        t["reason"] = reg
+    assert not al.measure_fault(tests, 2)[0]
+    tests[1]["reason"] = "GSM-Port 1 nicht bereit"
+    assert not al.measure_fault(tests, 2)[0]                       # only one real probe fault

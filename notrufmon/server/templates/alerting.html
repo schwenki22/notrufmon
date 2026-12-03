@@ -7,7 +7,7 @@
 {% if active %}
 <table><tr><th>seit</th><th>Was</th><th>Details</th></tr>
 {% for a in active %}<tr><td>{{ a.since|lt }}</td><td><b>{{ a.title or a.key }}</b>
-  {% if a.key.split(':')[0] in ('measure', 'probe', 'results', 'system') %}<span class="pill">Technik</span>{% endif %}
+  {% if a.key.split(':')[0] in ('measure', 'probe', 'results', 'system', 'termreg') %}<span class="pill">Technik</span>{% endif %}
   {% if a.escalated %}<span class="pill">erinnert</span>{% endif %}</td><td>{{ a.detail }}</td></tr>{% endfor %}
 </table>
 {% else %}<p class="ok">keine</p>{% endif %}

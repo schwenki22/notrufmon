@@ -28,6 +28,7 @@ DEFAULTS = {
         "rtp_port_max": 21999,
         "answer_delay_s": 0.3,
         "max_call_s": 90,
+        "register": None,             # optional: register a number instead of a fixed-IP trunk
     },
     "schedule": {
         "interval_s": 900,            # one test per line every 15 min
@@ -57,6 +58,12 @@ class Config:
         # password of the read-only database login for Grafana; unset = no Grafana login
         self.grafana_db_password = os.environ.get("NOTRUFMON_GRAFANA_DB_PASSWORD") or None
         self.termination = c["termination"]
+        reg = self.termination.get("register")
+        if isinstance(reg, dict):
+            # the SIP password belongs in .env (TERM_SIP_PASSWORD), not in config.yaml
+            reg["password"] = os.environ.get("NOTRUFMON_TERM_SIP_PASSWORD") or reg.get("password") or ""
+        else:
+            self.termination["register"] = None
         self.schedule = c["schedule"]
         self.country_code = str(c["country_code"])
         self.web = c["web"]

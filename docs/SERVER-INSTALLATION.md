@@ -230,6 +230,7 @@ sudo nano .env
 | `WEB_USER` | Benutzername für die Anmeldung, z. B. `notruf` |
 | `WEB_PASSWORD_HASH` | Ausgabe von `hash-password`, **in einfachen Anführungszeichen** |
 | `SMTP_PASSWORD` | leer lassen; der Mailserver wird in der Weboberfläche eingetragen |
+| `TERM_SIP_PASSWORD` | nur bei registrierter Rufnummer (siehe `config.yaml`): ihr SIP-Passwort |
 
 ```bash
 sudo chmod 600 .env
@@ -244,9 +245,19 @@ beim allerersten Start.
 sudo nano config.yaml
 ```
 
-- `termination:` `peer` und `allowed_sources`: die Adresse(n) des SBC, von dem die
-  umgeleiteten Testanrufe kommen. Andere Absender werden abgewiesen.
-  Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen.
+- `termination:` – wie die umgeleiteten Testanrufe ankommen, eine der beiden Arten:
+  - **SIP-Trunk mit fester IP:** `peer` und `allowed_sources` = Adresse(n) des SBC der
+    Leitstelle bzw. des Carriers. Andere Absender werden abgewiesen.
+  - **Registrierte Rufnummer:** Der Server meldet eine Rufnummer bei einer SIP-Plattform an,
+    die Leitstelle leitet die Testnummern auf diese Rufnummer um. Block `register:`
+    einkommentieren (Benutzer bzw. Rufnummer, Domain, gegebenenfalls Proxy), das Passwort
+    in `.env` als `TERM_SIP_PASSWORD`. Anrufe vom Registrar bzw. Proxy werden dann
+    automatisch angenommen. Der Stand der Registrierung steht auf der Startseite; schlägt
+    sie fehl, zählen die Tests als „Probe gestört“ (nicht als Ausfall der 112), und nach
+    5 Minuten kommt der Alarm „Prüfsystem – Terminierung“.
+  
+  Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen, bei
+  registrierter Rufnummer geht auch `public_ip: auto`.
 - `schedule:` Prüfintervall und Gesprächsdauer (wie mit der Leitstelle abgestimmt).
 - `wireguard:` den Block einkommentieren, `endpoint: notruf.example.lu:51820`.
 - `web:` `public_url: https://notruf.example.lu` (für Links in den Alarm-Mails).
@@ -277,6 +288,10 @@ sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 51820/udp
 ```bash
 sudo ufw allow from 192.0.2.10 to any port 5060 proto udp && sudo ufw allow from 192.0.2.10 to any port 21000:21999 proto udp
 ```
+
+Bei registrierter Rufnummer statt `192.0.2.10` die Adresse(n) des Registrars bzw. Proxys
+und des Media-Servers der SIP-Plattform eintragen; RTP kommt dort oft von anderen Adressen
+als SIP. Im Zweifel beim Betreiber der Plattform nach den Adressbereichen fragen.
 
 ```bash
 sudo ufw enable && sudo ufw status verbose
@@ -388,6 +403,7 @@ Neue Einträge in `.env.example` oder `config.example.yaml` stehen in der
 | Probe: „config fetch failed … CERTIFICATE_VERIFY_FAILED“ | interne CA: Probe mit `--ca ca.crt` installieren |
 | `docker compose up`: „set … in .env“ | Eintrag in `.env` fehlt |
 | App startet nicht, „permission denied“ für `config.yaml` | Schritt 7: `chgrp 991` und `chmod 640` |
+| Startseite: „Terminierung nicht registriert“ | `sudo docker compose logs app \| grep -i regist`; Benutzer, Domain, `TERM_SIP_PASSWORD`; ausgehend UDP 5060 zur Plattform offen? |
 | Testanrufe kommen nicht an („Nicht zugestellt“) | `sudo docker compose logs app \| grep "incoming call"`; kommt nichts an: Firewall UDP 5060 für den SBC, `allowed_sources`, Umleitung der Leitstelle |
 | Ton fehlt („Ohne Ton“) trotz Annahme | UDP 21000–21999 für den SBC offen? Hinter NAT: `public_ip` gesetzt? |
 | Keine Alarm-Mails | Alarmierung → Testmail; ausgehender Port zum Mailserver offen? `sudo docker compose logs alerter` |
