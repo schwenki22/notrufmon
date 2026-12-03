@@ -230,6 +230,7 @@ sudo nano .env
 | `WEB_USER` | Benutzername für die Anmeldung, z. B. `notruf` |
 | `WEB_PASSWORD_HASH` | Ausgabe von `hash-password`, **in einfachen Anführungszeichen** |
 | `SMTP_PASSWORD` | leer lassen; der Mailserver wird in der Weboberfläche eingetragen |
+| `TERM_SIP_PASSWORD` | leer lassen; nur nötig, wenn die registrierte Rufnummer in `config.yaml` statt in der Weboberfläche steht |
 
 ```bash
 sudo chmod 600 .env
@@ -244,9 +245,20 @@ beim allerersten Start.
 sudo nano config.yaml
 ```
 
-- `termination:` `peer` und `allowed_sources`: die Adresse(n) des SBC, von dem die
-  umgeleiteten Testanrufe kommen. Andere Absender werden abgewiesen.
-  Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen.
+- `termination:` – wie die umgeleiteten Testanrufe ankommen, eine der beiden Arten:
+  - **SIP-Trunk mit fester IP:** `peer` und `allowed_sources` = Adresse(n) des SBC der
+    Leitstelle bzw. des Carriers. Andere Absender werden abgewiesen.
+  - **Registrierte Rufnummer:** Der Server meldet eine Rufnummer bei einer SIP-Plattform an,
+    die Leitstelle leitet die Testnummern auf diese Rufnummer um. Einzutragen in der
+    Weboberfläche unter **Terminierung** (Rufnummer, Domain, Passwort; wirkt sofort, ohne
+    Neustart). Alternativ in `config.yaml` der Block `register:` mit dem Passwort in `.env`
+    als `TERM_SIP_PASSWORD`; die Weboberfläche hat Vorrang, sobald dort gespeichert wurde.
+    Anrufe vom Registrar bzw. Proxy werden automatisch angenommen. Der Stand der Registrierung steht auf der Startseite; schlägt
+    sie fehl, zählen die Tests als „Probe gestört“ (nicht als Ausfall der 112), und nach
+    5 Minuten kommt der Alarm „Prüfsystem – Terminierung“.
+  
+  Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen, bei
+  registrierter Rufnummer geht auch `public_ip: auto`.
 - `schedule:` Prüfintervall und Gesprächsdauer (wie mit der Leitstelle abgestimmt).
 - `wireguard:` den Block einkommentieren, `endpoint: notruf.example.lu:51820`.
 - `web:` `public_url: https://notruf.example.lu` (für Links in den Alarm-Mails).
@@ -277,6 +289,10 @@ sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 51820/udp
 ```bash
 sudo ufw allow from 192.0.2.10 to any port 5060 proto udp && sudo ufw allow from 192.0.2.10 to any port 21000:21999 proto udp
 ```
+
+Bei registrierter Rufnummer statt `192.0.2.10` die Adresse(n) des Registrars bzw. Proxys
+und des Media-Servers der SIP-Plattform eintragen; RTP kommt dort oft von anderen Adressen
+als SIP. Im Zweifel beim Betreiber der Plattform nach den Adressbereichen fragen.
 
 ```bash
 sudo ufw enable && sudo ufw status verbose
@@ -319,16 +335,18 @@ curl -s https://notruf.example.lu/healthz
 
 `https://notruf.example.lu/admin/`, Anmeldung mit `WEB_USER` und dem Passwort.
 
-1. **Alarmierung → Mailserver:** Server, Verschlüsselung, Absender, Benutzer, Passwort
+1. **Terminierung** (nur bei registrierter Rufnummer): Rufnummer, Domain, Passwort
+   eintragen, speichern; oben muss nach einigen Sekunden „registriert“ stehen.
+2. **Alarmierung → Mailserver:** Server, Verschlüsselung, Absender, Benutzer, Passwort
    eintragen, speichern, dann **Testmail senden**. Kommt sie nicht an, steht der Grund
    in der Meldung oben auf der Seite.
-2. **Alarmierung → E-Mail-Alarmierung:** Empfänger, Schwellwerte, „Monatsbericht an“.
-3. **Neuer Standort:** Token und Installationsbefehl notieren (wird nur einmal angezeigt).
-4. **Beim Standort Leitungen anlegen** (je Netz eine), bei Mobilfunk mit Gateway-IP und
+3. **Alarmierung → E-Mail-Alarmierung:** Empfänger, Schwellwerte, „Monatsbericht an“.
+4. **Neuer Standort:** Token und Installationsbefehl notieren (wird nur einmal angezeigt).
+5. **Beim Standort Leitungen anlegen** (je Netz eine), bei Mobilfunk mit Gateway-IP und
    GSM-Port.
-5. **Probe installieren** (siehe [INSTALLATION.md](INSTALLATION.md), Abschnitt Probe).
+6. **Probe installieren** (siehe [INSTALLATION.md](INSTALLATION.md), Abschnitt Probe).
    Danach erscheint sie beim Standort als „online“ mit Tunnel-Adresse.
-6. **Dashboards:** `https://notruf.example.lu/grafana/` (gleiche Anmeldung).
+7. **Dashboards:** `https://notruf.example.lu/grafana/` (gleiche Anmeldung).
 
 Solange die Leitstelle die Umleitung nicht eingerichtet hat: bei den Leitungen als
 gewählte Nummer eine normale Testnummer eintragen, die auf den Server zeigt – **nicht 112**.
@@ -388,6 +406,7 @@ Neue Einträge in `.env.example` oder `config.example.yaml` stehen in der
 | Probe: „config fetch failed … CERTIFICATE_VERIFY_FAILED“ | interne CA: Probe mit `--ca ca.crt` installieren |
 | `docker compose up`: „set … in .env“ | Eintrag in `.env` fehlt |
 | App startet nicht, „permission denied“ für `config.yaml` | Schritt 7: `chgrp 991` und `chmod 640` |
+| Startseite: „Terminierung nicht registriert“ | Fehlercode auf der Seite Terminierung (401/403: Benutzer, Anmeldename, Passwort; keiner: Domain, Proxy, ausgehend UDP 5060 zur Plattform); `sudo docker compose logs app \| grep -i regist` |
 | Testanrufe kommen nicht an („Nicht zugestellt“) | `sudo docker compose logs app \| grep "incoming call"`; kommt nichts an: Firewall UDP 5060 für den SBC, `allowed_sources`, Umleitung der Leitstelle |
 | Ton fehlt („Ohne Ton“) trotz Annahme | UDP 21000–21999 für den SBC offen? Hinter NAT: `public_ip` gesetzt? |
 | Keine Alarm-Mails | Alarmierung → Testmail; ausgehender Port zum Mailserver offen? `sudo docker compose logs alerter` |

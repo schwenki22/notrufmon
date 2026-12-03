@@ -16,6 +16,9 @@ adjustable in the web UI under "Alarmierung"):
     results:<site>   the probe is online but sends no test results
     system           no test result at all any more (server, termination or
                      every probe down); replaces the single probe messages
+    termreg          the termination's registration (if it registers a number)
+                     failed for 5 min; replaces the line, network, availability
+                     and measurement messages it causes
 
 A recovery message follows when the condition is gone. Everything that changes in
 one run goes into one mail. During a maintenance window (all, one site and/or one
@@ -32,6 +35,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime as dt
+import json
 import logging
 import os
 import signal
@@ -43,7 +47,7 @@ from email.utils import formatdate, make_msgid
 
 from .config import Config
 from .db import Database
-from .results import CLASSES
+from .results import CLASSES, TERMREG_REASON
 from .store import Store
 
 log = logging.getLogger("notrufmon.alerter")
@@ -70,6 +74,7 @@ SETTINGS = {  # key: (default, label, help)
     "report_to": ("", "Monatsbericht an", "PDF des Vormonats am Monatsanfang; leer = kein Versand"),
 }
 OPTIONAL_ADDRESSES = ("alert_to", "alert_escalate_to", "report_to")
+TERMREG_MIN = 5                          # registration of the termination down this long -> alarm
 MIN_AVAIL_TESTS = 20                     # default: fewer counted tests in the window -> no availability alarm
 
 SMTP_KEYS = ("smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password", "smtp_from")
@@ -209,7 +214,10 @@ def line_down(tests: list[dict], now: dt.datetime, n: int, min_minutes: float) -
 
 
 def measure_fault(tests: list[dict], n: int) -> tuple[bool, dt.datetime | None, str]:
-    """Active if the newest n tests were all 'probe_error' (measurement broken, not the 112)."""
+    """Active if the newest n tests were all 'probe_error' (measurement broken, not the 112).
+    Tests lost to a failed registration of the termination are skipped: that is reported
+    once as 'termreg', and the probe itself was fine."""
+    tests = [t for t in tests if not str(t.get("reason") or "").startswith(TERMREG_REASON)]
     newest = tests[:n]
     if len(newest) < n or any(t.get("result") != "probe_error" for t in newest):
         return False, None, ""
@@ -233,6 +241,18 @@ def stale(last_test: dt.datetime | None, now: dt.datetime, minutes: float) -> tu
     if last_test is None or (now - last_test).total_seconds() < minutes * 60:
         return False, None
     return True, last_test
+
+
+def termination_down(state: dict | None, now: dt.datetime, minutes: float = TERMREG_MIN) -> tuple[bool, dt.datetime | None, str]:
+    """state as written by the app (settings 'term_registration')."""
+    if not state or not state.get("configured") or state.get("ok") is not False:
+        return False, None, ""
+    since = dt.datetime.fromtimestamp(float(state.get("since") or 0), UTC)
+    if (now - since).total_seconds() < minutes * 60:
+        return False, None, ""
+    why = f"{state.get('code') or ''} {state.get('reason') or ''}".strip() or "keine Antwort"
+    return True, since, (f"Registrierung von {state.get('aor') or 'der Rufnummer'} fehlgeschlagen ({why}) – "
+                         f"Testanrufe können nicht ankommen, sie zählen als „Probe gestört“")
 
 
 def network_outages(line_obs: list[Obs], min_sites: int) -> dict[str, Obs]:
@@ -427,6 +447,12 @@ class Alerter:
                        f"keine Testergebnisse mehr seit {self._lt(last_any)} – Server, Terminierung oder alle "
                        f"Probes gestört" if sys_down else "", technical=True))
         out += site_obs + tech
+        try:
+            reg = json.loads(self.store.get_setting("term_registration") or "null")
+        except ValueError:
+            reg = None
+        a, since, detail = termination_down(reg, now)
+        out.append(Obs("termreg", "Prüfsystem – Terminierung", a, since, detail, technical=True))
         return out
 
     def _known_keys(self, prefix: str) -> set[str]:
@@ -458,9 +484,12 @@ class Alerter:
             o = by_key.get(key)
             return bool(o and o.active)
 
-        # bundling: a network outage replaces its lines, a system outage replaces the probes
+        # bundling: a network outage replaces its lines, a system outage replaces the probes, a failed
+        # registration of the termination replaces everything it causes on the 112 side
         frozen = set()
         for o in obs:
+            if on("termreg") and o.key.split(":")[0] in ("line", "network", "avail", "measure"):
+                frozen.add(o.key)
             if o.key.startswith("line:") and o.network and on(f"network:{o.network}"):
                 frozen.add(o.key)
             if (o.key.startswith("probe:") or o.key.startswith("results:")) and on("system"):

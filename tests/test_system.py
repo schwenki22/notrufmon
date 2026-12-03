@@ -280,3 +280,62 @@ def test_wireguard_enrolment_api(server):
     assert "Fernwartung (WireGuard)" in page and addr in page and "noch nie verbunden" in page
     _post(base, "/admin/sites/remich/wireguard/reset", {})
     assert appmod.store().site("remich")["wg_address"] is None
+
+
+def test_termination_registration_in_web_ui(server):
+    import socket as _socket
+    from notrufmon.sipmsg import SipMessage
+    base, appmod = server
+    sock = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(0.2)
+    got, stop = [], threading.Event()
+
+    def registrar():                                  # 401 first, then 200 with the digest
+        while not stop.is_set():
+            try:
+                data, addr = sock.recvfrom(65535)
+            except OSError:
+                continue
+            req = SipMessage.parse(data)
+            if req.method != "REGISTER":
+                continue
+            got.append(req)
+            code = 200 if req.get("authorization") else 401
+            hdr = [f"SIP/2.0 {code} {'OK' if code == 200 else 'Unauthorized'}"] + \
+                [f"Via: {v}" for v in req.get_all("via")] + [
+                f"From: {req.get('from')}", f"To: {req.get('to')};tag=r1", f"Call-ID: {req.call_id}",
+                f"CSeq: {req.get('cseq')}"]
+            hdr.append('WWW-Authenticate: Digest realm="t", nonce="n1", algorithm=MD5' if code == 401 else
+                       f"Contact: {req.get('contact')};expires=300")
+            sock.sendto("\r\n".join(hdr + ["Content-Length: 0", "", ""]).encode(), addr)
+    th = threading.Thread(target=registrar, daemon=True)
+    th.start()
+    try:
+        page = _post(base, "/admin/termination", {"term_reg_enabled": "1", "term_reg_username": "x y"})
+        assert "Rufnummer/Benutzer: nur" in page or "Domain sind nötig" in page
+        _post(base, "/admin/termination", {"term_reg_enabled": "1", "term_reg_username": "+35220999999",
+                                           "term_reg_domain": "127.0.0.1", "term_reg_port": sock.getsockname()[1],
+                                           "term_reg_password": "Reg-Geheim-1", "term_reg_expires": "300"})
+        term = appmod._state["terminator"]
+        for _ in range(50):
+            if term.reg_state["ok"]:
+                break
+            time.sleep(0.1)
+        assert term.reg_state["ok"] is True and term.reg_state["aor"] == "sip:+35220999999@127.0.0.1"
+        assert any('username="+35220999999"' in (r.get("authorization") or "") for r in got)
+        page = _get(base, "/admin/termination")
+        assert "registriert" in page and "Reg-Geheim-1" not in page and "gespeichert – leer lassen" in page
+        assert "Terminierung:" in _get(base, "/admin/")
+        state = json.loads(appmod.store().get_setting("term_registration"))
+        assert state["configured"] and state["ok"]
+        # saving again without password keeps it; switching off goes back to the trunk
+        assert appmod.term_register_config()["password"] == "Reg-Geheim-1"
+        _post(base, "/admin/termination", {"term_reg_enabled": "0"})
+        assert not appmod._state["terminator"].reg_state["configured"]
+        assert "SIP-Trunk" in _get(base, "/admin/termination")
+        assert json.loads(appmod.store().get_setting("term_registration"))["configured"] is False
+    finally:
+        stop.set()
+        th.join(2)
+        sock.close()

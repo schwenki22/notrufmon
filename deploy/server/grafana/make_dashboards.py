@@ -114,7 +114,7 @@ def variables() -> list:
     ]
 
 
-TECH_KEYS = "('measure', 'probe', 'results', 'system')"
+TECH_KEYS = "('measure', 'probe', 'results', 'system', 'termreg')"
 
 
 def annotations() -> list:

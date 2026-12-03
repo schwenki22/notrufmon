@@ -175,7 +175,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT since AS \"seit\", title AS \"Was\", CASE WHEN split_part(key, ':', 1) IN ('measure', 'probe', 'results', 'system') THEN 'Technik' ELSE 'Notruf 112' END AS \"Art\", detail AS \"Details\" FROM alert_state WHERE active ORDER BY since"
+          "rawSql": "SELECT since AS \"seit\", title AS \"Was\", CASE WHEN split_part(key, ':', 1) IN ('measure', 'probe', 'results', 'system', 'termreg') THEN 'Technik' ELSE 'Notruf 112' END AS \"Art\", detail AS \"Details\" FROM alert_state WHERE active ORDER BY since"
         }
       ],
       "fieldConfig": {

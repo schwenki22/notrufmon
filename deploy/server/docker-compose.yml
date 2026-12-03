@@ -34,6 +34,7 @@ services:
       NOTRUFMON_CONFIG: /etc/notrufmon/config.yaml
       NOTRUFMON_DSN: postgresql://notrufmon:${DB_PASSWORD}@127.0.0.1:5433/notrufmon
       NOTRUFMON_GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?set GRAFANA_DB_PASSWORD in .env}
+      NOTRUFMON_TERM_SIP_PASSWORD: ${TERM_SIP_PASSWORD:-}
     volumes:
       - ./config.yaml:/etc/notrufmon/config.yaml:ro
 

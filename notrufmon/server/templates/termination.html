@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Terminierung</h1>
+<p class="muted">Hier kommen die von der Leitstelle umgeleiteten Testanrufe an. Zwei Arten: ein <b>SIP-Trunk mit fester IP</b>
+(Einstellung in <code>config.yaml</code>) oder eine <b>registrierte Rufnummer</b> bei einer SIP-Plattform, auf die die Leitstelle
+die Testnummern umleitet (Einstellung hier).</p>
+
+<div class="card {{ 'err' if st.configured and st.ok is false else '' }}">
+<h2>Stand</h2>
+{% if st.configured %}
+  {% if st.ok %}<span class="ok">registriert</span>{% elif st.ok is none %}<span class="muted">Registrierung läuft …</span>{% else %}<span class="bad">nicht registriert</span> <span class="muted">{{ st.code or '' }} {{ st.reason }}</span>{% endif %}
+  als <code>{{ st.aor }}</code>{% if st.since_txt and st.ok is not none %} <span class="muted">· Zustand geändert {{ st.since_txt }}</span>{% endif %}
+  <p class="muted">Anrufe werden vom Registrar bzw. Proxy angenommen{% if trunk.allowed %} und von {{ trunk.allowed|join(', ') }}{% endif %}.
+  Solange die Registrierung fehlt, zählen Tests als „Probe gestört“; nach 5 Minuten kommt der Alarm „Prüfsystem – Terminierung“.</p>
+{% else %}
+  <span class="ok">SIP-Trunk</span> – Anrufe werden angenommen von <code>{{ trunk.allowed|join(', ') }}</code> auf UDP {{ trunk.port }}
+  <span class="muted">(<code>config.yaml</code>: <code>termination: allowed_sources</code>)</span>
+{% endif %}
+</div>
+
+<form method="post" action="/admin/termination" class="card"><h2>Registrierte Rufnummer</h2>
+<div class="grid">
+  <div><label for="term_reg_enabled">Registrierung</label><select id="term_reg_enabled" name="term_reg_enabled">
+    <option value="1" {% if v.term_reg_enabled == '1' %}selected{% endif %}>aktiv</option>
+    <option value="0" {% if v.term_reg_enabled != '1' %}selected{% endif %}>aus (SIP-Trunk)</option></select></div>
+  <div><label for="term_reg_username">Rufnummer / SIP-Benutzer</label><input type="text" id="term_reg_username" name="term_reg_username" value="{{ v.term_reg_username or '' }}" placeholder="+352…"></div>
+  <div><label for="term_reg_domain">Domain / Registrar</label><input type="text" id="term_reg_domain" name="term_reg_domain" value="{{ v.term_reg_domain or '' }}" placeholder="sip.example.lu"></div>
+  <div><label for="term_reg_proxy">Proxy</label><input type="text" id="term_reg_proxy" name="term_reg_proxy" value="{{ v.term_reg_proxy or '' }}" placeholder="leer = Domain"></div>
+  <div><label for="term_reg_port">Port</label><input type="number" id="term_reg_port" name="term_reg_port" value="{{ v.term_reg_port or 5060 }}"></div>
+  <div><label for="term_reg_auth_username">Anmeldename</label><input type="text" id="term_reg_auth_username" name="term_reg_auth_username" value="{{ v.term_reg_auth_username or '' }}" placeholder="nur wenn abweichend"></div>
+  <div><label for="term_reg_password">Passwort</label><input type="password" id="term_reg_password" name="term_reg_password" autocomplete="new-password" placeholder="{% if pw_set %}gespeichert – leer lassen = unverändert{% endif %}"></div>
+  <div><label for="term_reg_expires">Gültigkeit der Registrierung (s)</label><input type="number" id="term_reg_expires" name="term_reg_expires" value="{{ v.term_reg_expires or 300 }}"></div>
+</div>
+<p class="actions"><button type="submit">Speichern und neu registrieren</button>
+  <span class="muted">Die Terminierung startet dabei neu – ein gerade laufender Testanruf bricht ab und wird nicht gewertet.</span></p>
+{% if source == 'config.yaml' %}<p class="muted">Derzeit aus <code>config.yaml</code>. Nach dem ersten Speichern gilt diese Seite.</p>{% endif %}
+<p class="muted">Bei der Leitung der Probe als „Gewählte Nummer“ diese Rufnummer eintragen, solange die Leitstelle noch nicht umleitet.
+Das Passwort wird in der Datenbank gespeichert (wie die SIP-Passwörter der Leitungen), nie wieder angezeigt und ist für Grafana nicht lesbar.
+Firewall: RTP kommt bei vielen Plattformen von anderen Adressen als SIP – UDP 21000–21999 für deren Media-Server öffnen.</p>
+</form>
+{% endblock %}
