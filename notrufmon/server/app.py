@@ -101,6 +101,24 @@ def _save_registration(st: dict) -> None:
         log.exception("could not store the registration state")
 
 
+TERM_KEYS = ("term_reg_enabled", "term_reg_username", "term_reg_domain", "term_reg_proxy", "term_reg_port",
+             "term_reg_auth_username", "term_reg_password", "term_reg_expires")
+
+
+def term_register_config() -> dict | None:
+    """Registration of the termination: web UI (Terminierung) if set there, else config.yaml."""
+    s = store()
+    v = {k: s.get_setting(k) for k in TERM_KEYS}
+    if v["term_reg_enabled"] is None:                  # never saved in the web UI
+        return cfg().termination["register"]
+    if v["term_reg_enabled"] != "1":
+        return None
+    return {"username": v["term_reg_username"] or "", "domain": v["term_reg_domain"] or "",
+            "proxy": v["term_reg_proxy"] or None, "port": int(v["term_reg_port"] or 5060),
+            "auth_username": v["term_reg_auth_username"] or None, "password": v["term_reg_password"] or "",
+            "expires": int(v["term_reg_expires"] or 300)}
+
+
 def _in_thread(fn):
     """Registry callbacks run inside the event loop: hand the DB write to a thread."""
     def run(arg):
@@ -134,12 +152,11 @@ async def lifespan(_app: FastAPI):
                                   on_result=_in_thread(_save_result), on_call=_in_thread(_save_call))
     t = Terminator(registry(), int(term["listen_port"]), term["allowed_sources"], term["peer"],
                    term["local_ip"], term["public_ip"], int(term["rtp_port_min"]), int(term["rtp_port_max"]),
-                   float(term["answer_delay_s"]), float(term["max_call_s"]), register=term["register"],
+                   float(term["answer_delay_s"]), float(term["max_call_s"]),
+                   register=await run_in_threadpool(term_register_config),
                    on_registration=_in_thread(_save_registration))
     await t.start()
     _state["terminator"] = t
-    if not t.reg_state["configured"]:                # no stale state for the alerter
-        await run_in_threadpool(_save_registration, dict(t.reg_state))
     sweeper = asyncio.ensure_future(_sweeper())
     log.info("notrufmon %s ready: termination on UDP %s", __version__, t.port)
     try:

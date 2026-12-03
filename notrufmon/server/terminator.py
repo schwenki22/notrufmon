@@ -47,23 +47,35 @@ class Terminator:
                  max_call_s: float = 90.0, register: dict | None = None, on_registration=None):
         self.registry = registry
         self.answer_delay, self.max_call_s = answer_delay, max_call_s
-        self.register_cfg = register if register and register.get("username") and register.get("domain") else None
         self.on_registration = on_registration
+        self._net = {"listen_port": listen_port, "allowed_sources": allowed_sources, "peer": peer,
+                     "local_ip": local_ip, "public_ip": public_ip, "rtp_port_min": rtp_port_min,
+                     "rtp_port_max": rtp_port_max}
+        self._reg_task: asyncio.Task | None = None
+        self._setup(register)
+
+    @staticmethod
+    def _valid(register: dict | None) -> dict | None:
+        return register if register and register.get("username") and register.get("domain") else None
+
+    def _setup(self, register: dict | None) -> None:
+        n = self._net
+        self.register_cfg = self._valid(register)
         self.reg_state: dict = {"configured": bool(self.register_cfg), "ok": None, "code": None, "reason": "",
                                 "since": time.time(), "updated": None, "aor": None}
-        self._reg_task: asyncio.Task | None = None
         if self.register_cfg:
             r = self.register_cfg
             acc = Account(username=str(r["username"]), password=str(r.get("password") or ""), domain=r["domain"],
                           proxy=r.get("proxy") or None, port=int(r.get("port") or 5060),
                           auth_username=r.get("auth_username") or None, expires=int(r.get("expires") or 300),
-                          local_port=listen_port, local_ip=local_ip, public_ip=public_ip,
-                          rtp_port_min=rtp_port_min, rtp_port_max=rtp_port_max, keepalive_s=20,
-                          allowed_sources=allowed_sources or None)
+                          local_port=n["listen_port"], local_ip=n["local_ip"], public_ip=n["public_ip"],
+                          rtp_port_min=n["rtp_port_min"], rtp_port_max=n["rtp_port_max"], keepalive_s=20,
+                          allowed_sources=n["allowed_sources"] or None)
         else:
-            acc = Account(username="notruf", password="", domain=peer, local_port=listen_port,
-                          local_ip=local_ip, public_ip=public_ip, rtp_port_min=rtp_port_min,
-                          rtp_port_max=rtp_port_max, keepalive_s=0, allowed_sources=allowed_sources or [peer])
+            acc = Account(username="notruf", password="", domain=n["peer"], local_port=n["listen_port"],
+                          local_ip=n["local_ip"], public_ip=n["public_ip"], rtp_port_min=n["rtp_port_min"],
+                          rtp_port_max=n["rtp_port_max"], keepalive_s=0,
+                          allowed_sources=n["allowed_sources"] or [n["peer"]])
         self.ua = UserAgent(acc, on_invite=self._on_invite, name="termination")
 
     async def start(self) -> None:
@@ -76,6 +88,25 @@ class Terminator:
             self.reg_state["aor"] = self.ua.aor
             log.info("termination registers as %s", self.reg_state["aor"])
             self._reg_task = asyncio.ensure_future(self.ua.run_registration(self._on_register))
+        elif self.on_registration:
+            self.on_registration(dict(self.reg_state))       # "not configured": no stale state elsewhere
+
+    async def reconfigure(self, register: dict | None) -> None:
+        """New registration settings (web UI): rebuild the SIP side on the same port. A test call
+        running at this moment is cut off."""
+        await self.close()
+        self._setup(register)
+        for attempt in range(20):            # the old socket is closed on the next loop iteration
+            try:
+                await self.start()
+                break
+            except OSError:
+                if attempt == 19:
+                    raise
+                self._setup(register)
+                await asyncio.sleep(0.1)
+        log.info("termination reconfigured: %s", "registers as " + str(self.reg_state["aor"])
+                 if self.register_cfg else "SIP trunk (no registration)")
 
     def _on_register(self, res: dict) -> None:
         st, ok = self.reg_state, bool(res.get("ok"))
@@ -99,6 +130,8 @@ class Terminator:
     async def close(self) -> None:
         if self._reg_task:
             self._reg_task.cancel()
+            await asyncio.gather(self._reg_task, return_exceptions=True)
+            self._reg_task = None
         await self.ua.close(unregister=bool(self.register_cfg))
 
     @property

@@ -11,8 +11,9 @@ termination:
   rtp_port_min: 21000        # open for the peer addresses
   rtp_port_max: 21999
   # Instead of a fixed-IP trunk: register a number at a SIP platform; the centre redirects the
-  # test numbers to it. Calls are then also accepted from the registrar/proxy. Password: .env
-  # TERM_SIP_PASSWORD. Behind NAT additionally public_ip: auto (or the fixed public IP).
+  # test numbers to it. Usually set in the web UI (Terminierung), which wins once saved there.
+  # Here only as an alternative; password then in .env TERM_SIP_PASSWORD.
+  # Behind NAT additionally public_ip: auto (or the fixed public IP).
   # register:
   #   username: "+35220999999"     # number / SIP user
   #   domain: sip.example.lu       # SIP domain / registrar

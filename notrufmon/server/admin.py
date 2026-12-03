@@ -446,3 +446,89 @@ async def reports_csv(first: str = "", last: str = "", preset: str = "", site: s
                                                                                               "testanrufe")
     return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+# ----------------------------------------------------------------------------- termination (registration)
+def parse_term_form(form: dict) -> dict:
+    """Web form -> settings. Empty password = keep the stored one (key omitted)."""
+    import re
+    on = form.get("term_reg_enabled") == "1"
+    out = {"term_reg_enabled": "1" if on else "0"}
+    user = (form.get("term_reg_username") or "").strip()
+    domain = (form.get("term_reg_domain") or "").strip()
+    proxy = (form.get("term_reg_proxy") or "").strip()
+    if on and (not user or not domain):
+        raise ValidationError("Rufnummer/Benutzer und Domain sind nötig, wenn die Registrierung aktiv ist")
+    if user and not re.fullmatch(r"[A-Za-z0-9+._\-*#]{1,64}", user):
+        raise ValidationError("Rufnummer/Benutzer: nur Ziffern, Buchstaben und + . _ - * #")
+    for label, v in (("Domain", domain), ("Proxy", proxy)):
+        if v and not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}", v):
+            raise ValidationError(f"{label}: nur Hostname oder IP-Adresse")
+    try:
+        port = int(form.get("term_reg_port") or 5060)
+        expires = int(form.get("term_reg_expires") or 300)
+    except ValueError:
+        raise ValidationError("Port und Gültigkeit: ganze Zahlen") from None
+    if not 1 <= port <= 65535:
+        raise ValidationError("Port 1–65535")
+    if not 60 <= expires <= 7200:
+        raise ValidationError("Gültigkeit 60–7200 s")
+    auth = (form.get("term_reg_auth_username") or "").strip()[:64]
+    out.update(term_reg_username=user, term_reg_domain=domain, term_reg_proxy=proxy, term_reg_port=str(port),
+               term_reg_auth_username=auth, term_reg_expires=str(expires))
+    if form.get("term_reg_password"):
+        out["term_reg_password"] = form["term_reg_password"]
+    return out
+
+
+def _term_ctx() -> dict:
+    s, c = _app().store(), _app().cfg()
+    vals = {k: s.get_setting(k) for k in _app().TERM_KEYS if k != "term_reg_password"}
+    yaml_reg = c.termination.get("register")
+    if vals["term_reg_enabled"] is None and yaml_reg:  # show what config.yaml says until saved here
+        vals.update(term_reg_enabled="1", term_reg_username=yaml_reg.get("username"),
+                    term_reg_domain=yaml_reg.get("domain"), term_reg_proxy=yaml_reg.get("proxy"),
+                    term_reg_port=yaml_reg.get("port"), term_reg_auth_username=yaml_reg.get("auth_username"),
+                    term_reg_expires=yaml_reg.get("expires"))
+    return {"v": vals, "pw_set": bool(s.get_setting("term_reg_password")), "source": (
+                "web" if vals.get("term_reg_enabled") is not None and s.get_setting("term_reg_enabled") is not None
+                else ("config.yaml" if yaml_reg else None)),
+            "trunk": {"peer": c.termination["peer"], "allowed": c.termination["allowed_sources"] or
+                      [c.termination["peer"]], "port": c.termination["listen_port"]}}
+
+
+@router.get("/termination", response_class=HTMLResponse)
+async def termination_page(msg: str = "", err: str = "") -> HTMLResponse:
+    ctx = await run_in_threadpool(_term_ctx)
+    term = _app()._state.get("terminator")
+    st = dict(term.reg_state) if term is not None else {}
+    if term is not None:
+        ctx["trunk"]["port"] = term.port                    # the port actually bound
+    if st.get("since"):
+        st["since_txt"] = _age(dt.datetime.fromtimestamp(st["since"], dt.timezone.utc))[0]
+    return _render("termination.html", st=st, msg=msg, err=err, **ctx)
+
+
+@router.post("/termination")
+async def termination_save(request: Request):
+    _check_origin(request)
+    try:
+        values = parse_term_form(dict(await request.form()))
+    except ValidationError as e:
+        return _redirect("/termination", err=str(e))
+
+    def save():
+        for k, v in values.items():
+            _app().store().set_setting(k, v)
+        return _app().term_register_config()
+    reg = await run_in_threadpool(save)
+    term = _app()._state.get("terminator")
+    if term is not None:
+        try:
+            await term.reconfigure(reg)
+        except Exception as e:
+            log.exception("termination reconfigure failed")
+            return _redirect("/termination", err=f"Gespeichert, aber Neustart der Terminierung fehlgeschlagen: {e}")
+    log.info("admin: termination registration %s", "on" if reg else "off")
+    return _redirect("/termination", msg="Gespeichert – die Terminierung registriert sich neu (Stand oben, "
+                     "nach einigen Sekunden neu laden)." if reg else "Gespeichert – Registrierung aus.")
