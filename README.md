@@ -23,7 +23,8 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Verfügbarkeitsberichte je Netz, Standort, Zeitraum: Seite, PDF, CSV, Monatsbericht per Mail (`notrufmon/server/reports.py`) | fertig, getestet |
 | Fernwartung der Probes per WireGuard (`server/wgsync.py`, `probe/wgenroll.py`) | fertig, Tunnel mit wireguard-go Ende zu Ende getestet |
 
-Installation: [docs/INSTALLATION.md](docs/INSTALLATION.md)
+Installation: [docs/SERVER-INSTALLATION.md](docs/SERVER-INSTALLATION.md) (Server, Schritt für Schritt),
+[docs/INSTALLATION.md](docs/INSTALLATION.md) (Überblick, Probe, TG200, Fernwartung)
 
 ## Tests
 

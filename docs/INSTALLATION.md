@@ -6,6 +6,9 @@ LTE-Gateway und die Umleitung der Leitstelle folgen im Labor.
 
 ## Server (Ubuntu 24.04, Docker)
 
+Ausführliche Anleitung mit Zertifikat, Firewall, Datensicherung und Updates:
+[SERVER-INSTALLATION.md](SERVER-INSTALLATION.md). Hier die Kurzfassung.
+
 ```bash
 git clone git@github.com:schwenki22/notrufmon.git /opt/notrufmon
 ```
