@@ -1,0 +1,401 @@
+# notrufmon – Server einrichten
+
+Schritt für Schritt vom leeren Ubuntu-Server bis zur laufenden Überwachung, mit
+Zertifikat, Firewall, Datensicherung und Updates. Der Server ist eigenständig: eigene
+VM, eigene Datenbank, eigenes Grafana, keine Verbindung zu voipmon.
+
+Platzhalter in dieser Anleitung:
+
+| Platzhalter | Bedeutung | Beispiel |
+|---|---|---|
+| `notruf.example.lu` | öffentlicher DNS-Name des Servers | `notruf.leitstelle.lu` |
+| `192.0.2.10` | SBC der Leitstelle bzw. des Carriers, von dem die umgeleiteten Testanrufe kommen | |
+| `203.0.113.0/24` | Netz, aus dem ihr den Server verwaltet (SSH) | |
+
+---
+
+## 1. Was auf dem Server läuft
+
+Alles läuft per Docker Compose in `/opt/notrufmon/deploy/server`, mit Host-Netzwerk
+(die Terminierung braucht echte UDP-Ports für SIP und RTP).
+
+| Dienst | Aufgabe | erreichbar |
+|---|---|---|
+| `caddy` | HTTPS, Anmeldung für Weboberfläche und Grafana | TCP 443 (und 80 für die Umleitung) |
+| `app` | Probe-API, Terminierung der umgeleiteten Testanrufe, Weboberfläche | SIP UDP 5060, RTP UDP 21000–21999; HTTP nur 127.0.0.1:8080 |
+| `db` | PostgreSQL | nur 127.0.0.1:5433 |
+| `alerter` | Alarmierung per Mail, Monatsbericht | – |
+| `grafana` | Dashboards Lagebild und Verlauf | nur 127.0.0.1:3000, von außen über Caddy |
+| `wireguard` | Fernwartungs-Tunnel zu den Probes | UDP 51820 |
+
+## 2. Voraussetzungen
+
+- VM mit **Ubuntu 24.04 LTS**, 2 vCPU, 4 GB RAM, 40 GB Platte.
+- **Feste öffentliche IP** und ein **DNS-Eintrag** (A-Record) `notruf.example.lu` auf diese IP.
+- Der Server muss erreichbar sein:
+  - für die Probes auf TCP 443 und UDP 51820, von überall (die Probes stehen in fremden Netzen),
+  - für den SBC auf UDP 5060 und UDP 21000–21999.
+  
+  Steht der Server hinter einer Firewall mit NAT, diese Ports 1:1 weiterleiten und in
+  `config.yaml` die `public_ip` setzen (Schritt 7).
+- Ausgehend: TCP 443 (Docker-Images, GitHub), TCP 587/465/25 zum Mailserver, UDP 123 (NTP).
+- Ein Mailserver, über den der Server Alarme verschicken darf.
+
+## 3. Grundeinrichtung
+
+```bash
+sudo apt-get update && sudo apt-get -y full-upgrade
+```
+
+Zeitzone und Zeitabgleich (die Zuordnung der Testanrufe hängt an richtigen Uhren):
+
+```bash
+sudo timedatectl set-timezone Europe/Luxembourg && sudo timedatectl set-ntp true && timedatectl
+```
+
+In der Ausgabe muss `System clock synchronized: yes` stehen.
+
+## 4. Docker installieren
+
+Aus dem offiziellen Docker-Repository (nicht das Ubuntu-Paket `docker.io`, dem fehlt das
+Compose-Plugin in der passenden Fassung):
+
+```bash
+sudo apt-get install -y ca-certificates curl git
+```
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings && sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc && sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+```bash
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+```
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+```bash
+sudo docker run --rm hello-world
+```
+
+## 5. Code holen
+
+```bash
+sudo git clone https://github.com/schwenki22/notrufmon.git /opt/notrufmon
+```
+
+```bash
+cd /opt/notrufmon/deploy/server && sudo cp .env.example .env && sudo cp config.example.yaml config.yaml && sudo mkdir -p certs
+```
+
+Alle weiteren Befehle laufen in `/opt/notrufmon/deploy/server`.
+
+## 6. Zertifikat
+
+Caddy erwartet das Zertifikat als zwei Dateien:
+
+| Datei | Inhalt |
+|---|---|
+| `certs/fullchain.pem` | Server-Zertifikat **zuerst**, danach die Zwischenzertifikate der CA (ohne Root) |
+| `certs/privkey.pem` | privater Schlüssel, unverschlüsselt |
+
+Drei Wege, je nachdem, woher das Zertifikat kommt. Für den Betrieb ist **A** der übliche.
+
+### A. Zertifikat einer CA (eigene CA des Auftraggebers oder gekauft)
+
+1. Schlüssel und Zertifikatsanfrage (CSR) direkt auf dem Server erzeugen – der Schlüssel
+   verlässt den Server so nie:
+
+   ```bash
+   sudo openssl req -new -newkey rsa:3072 -nodes -keyout certs/privkey.pem -out certs/notruf.csr -subj "/CN=notruf.example.lu/O=Name des Auftraggebers/C=LU" -addext "subjectAltName=DNS:notruf.example.lu"
+   ```
+
+   ```bash
+   sudo chmod 600 certs/privkey.pem && sudo cat certs/notruf.csr
+   ```
+
+2. Den Text ab `-----BEGIN CERTIFICATE REQUEST-----` bis einschließlich
+   `-----END CERTIFICATE REQUEST-----` an die CA geben. Wichtig: Der DNS-Name muss als
+   **Subject Alternative Name** im Zertifikat stehen, nur der CN reicht Browsern nicht.
+
+3. Von der CA kommen das Server-Zertifikat und die Zwischenzertifikate. Zu einer Datei
+   zusammensetzen, Server-Zertifikat zuerst:
+
+   ```bash
+   cat server.crt zwischen-ca.crt | sudo tee certs/fullchain.pem > /dev/null
+   ```
+
+   Kommt die CA-Antwort als `.p7b` (PKCS#7), vorher umwandeln:
+
+   ```bash
+   openssl pkcs7 -print_certs -in antwort.p7b -out kette.pem
+   ```
+
+   In `kette.pem` stehen dann alle Zertifikate; das Server-Zertifikat nach vorne
+   stellen und ein eventuell enthaltenes Root-Zertifikat weglassen.
+
+4. Prüfen, ob Schlüssel und Zertifikat zusammenpassen (beide Zeilen müssen gleich sein):
+
+   ```bash
+   sudo openssl x509 -in certs/fullchain.pem -noout -pubkey | openssl sha256 && sudo openssl pkey -in certs/privkey.pem -pubout | openssl sha256
+   ```
+
+   Name und Ablaufdatum anzeigen:
+
+   ```bash
+   openssl x509 -in certs/fullchain.pem -noout -subject -enddate -ext subjectAltName
+   ```
+
+5. **Interne CA** (nicht öffentlich vertrauenswürdig, z. B. die Firmen-CA): Die Probes
+   müssen ihr vertrauen. Das Root-Zertifikat der CA als `ca.crt` auf jede Probe kopieren
+   und bei der Installation mitgeben:
+
+   ```bash
+   sudo deploy/probe/install.sh --server https://notruf.example.lu --token <TOKEN> --ca ca.crt
+   ```
+
+   Die Browser der Leitstelle vertrauen einer Firmen-CA meist schon, weil die
+   IT sie verteilt hat.
+
+### B. Let's Encrypt (kostenlos, automatisch verlängert)
+
+Geht nur, wenn `notruf.example.lu` öffentlich auflöst und der Server aus dem Internet auf
+**TCP 80 und 443** erreichbar ist. Dann in `Caddyfile` die Zeile
+
+```
+	tls /certs/fullchain.pem /certs/privkey.pem
+```
+
+ersetzen durch (Mailadresse für Hinweise von Let's Encrypt):
+
+```
+	tls technik@example.lu
+```
+
+Caddy holt und verlängert das Zertifikat dann selbst; der Ordner `certs/` wird nicht
+gebraucht. Die Änderung am `Caddyfile` ist eine lokale Änderung: bei `git pull` darauf
+achten, dass sie erhalten bleibt (`git stash` vor dem Pull, `git stash pop` danach).
+
+### C. Selbst signiert (nur Labor)
+
+```bash
+sudo openssl req -x509 -newkey rsa:3072 -nodes -days 365 -keyout certs/privkey.pem -out certs/fullchain.pem -subj "/CN=notruf.example.lu" -addext "subjectAltName=DNS:notruf.example.lu"
+```
+
+Die Probes brauchen dann `--ca certs/fullchain.pem` (die Datei auf die Probe kopieren),
+der Browser zeigt eine Warnung.
+
+### Zertifikat erneuern
+
+Neue Dateien nach `certs/` legen (wie oben, Schritt 4 prüfen), dann Caddy neu starten:
+
+```bash
+sudo docker compose up -d --force-recreate caddy
+```
+
+Das Ablaufdatum überwacht notrufmon **nicht**. Erinnerung im Kalender eintragen,
+etwa einen Monat vor `notAfter`. Läuft das Zertifikat ab, lehnen die Probes die
+Verbindung ab: keine Ankündigung, also auch keine Testanrufe, und die Alarmierung meldet
+„Prüfsystem: keine Testergebnisse“.
+
+## 7. Konfiguration
+
+### `.env` – Zugangsdaten
+
+Vier lange Zufallswerte erzeugen (für `DB_PASSWORD`, `GRAFANA_DB_PASSWORD`,
+`GRAFANA_ADMIN_PASSWORD`):
+
+```bash
+openssl rand -hex 24
+```
+
+Passwort-Hash für die Anmeldung an Weboberfläche und Grafana:
+
+```bash
+sudo docker run --rm caddy:2.8.4 caddy hash-password --plaintext 'GEWAEHLTES-PASSWORT'
+```
+
+```bash
+sudo nano .env
+```
+
+| Eintrag | Wert |
+|---|---|
+| `NOTRUFMON_DOMAIN` | `notruf.example.lu` |
+| `DB_PASSWORD` | Zufallswert |
+| `GRAFANA_DB_PASSWORD` | anderer Zufallswert |
+| `GRAFANA_ADMIN_PASSWORD` | dritter Zufallswert (wird im Alltag nicht gebraucht) |
+| `WEB_USER` | Benutzername für die Anmeldung, z. B. `notruf` |
+| `WEB_PASSWORD_HASH` | Ausgabe von `hash-password`, **in einfachen Anführungszeichen** |
+| `SMTP_PASSWORD` | leer lassen; der Mailserver wird in der Weboberfläche eingetragen |
+
+```bash
+sudo chmod 600 .env
+```
+
+`DB_PASSWORD` nach dem ersten Start nicht mehr ändern: Die Datenbank übernimmt es nur
+beim allerersten Start.
+
+### `config.yaml` – Terminierung, Prüfplan, Fernwartung
+
+```bash
+sudo nano config.yaml
+```
+
+- `termination:` `peer` und `allowed_sources`: die Adresse(n) des SBC, von dem die
+  umgeleiteten Testanrufe kommen. Andere Absender werden abgewiesen.
+  Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen.
+- `schedule:` Prüfintervall und Gesprächsdauer (wie mit der Leitstelle abgestimmt).
+- `wireguard:` den Block einkommentieren, `endpoint: notruf.example.lu:51820`.
+- `web:` `public_url: https://notruf.example.lu` (für Links in den Alarm-Mails).
+
+Einrückung: genau zwei Leerzeichen je Ebene, keine Tabulatoren. Die App läuft im Container
+als Benutzer 991 und muss die Datei lesen dürfen:
+
+```bash
+sudo chgrp 991 config.yaml && sudo chmod 640 config.yaml
+```
+
+## 8. Firewall
+
+Mit `ufw` (die Dienste nutzen das Host-Netzwerk, `ufw` greift also direkt):
+
+```bash
+sudo ufw default deny incoming && sudo ufw default allow outgoing
+```
+
+```bash
+sudo ufw allow from 203.0.113.0/24 to any port 22 proto tcp
+```
+
+```bash
+sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 51820/udp
+```
+
+```bash
+sudo ufw allow from 192.0.2.10 to any port 5060 proto udp && sudo ufw allow from 192.0.2.10 to any port 21000:21999 proto udp
+```
+
+```bash
+sudo ufw enable && sudo ufw status verbose
+```
+
+Port 80 dient nur der Umleitung auf HTTPS (bei Let's Encrypt zusätzlich der Prüfung);
+ohne Let's Encrypt kann die Regel entfallen. **Vor `ufw enable` prüfen, dass die
+SSH-Regel euer Netz trifft**, sonst sperrt ihr euch aus.
+
+## 9. Starten
+
+```bash
+sudo docker compose up -d --build
+```
+
+Der erste Start dauert einige Minuten (Images laden, App bauen).
+
+```bash
+sudo docker compose ps
+```
+
+Alle sechs Dienste müssen `running` sein, `db` zusätzlich `healthy`. Die wichtigsten
+Zeilen in den Logs:
+
+```bash
+sudo docker compose logs app alerter wireguard | grep -E "ready|running|hub|Grafana|ERROR"
+```
+
+Erwartet: `notrufmon <Version> ready: termination on UDP 5060`, `read-only database login
+for Grafana is up to date`, `alerter running` und, wenn `wireguard:` eingetragen ist,
+`WireGuard hub wg-notruf on 10.112.0.1:51820`.
+
+Von außen prüfen (von einem anderen Rechner):
+
+```bash
+curl -s https://notruf.example.lu/healthz
+```
+
+## 10. Erste Schritte in der Weboberfläche
+
+`https://notruf.example.lu/admin/`, Anmeldung mit `WEB_USER` und dem Passwort.
+
+1. **Alarmierung → Mailserver:** Server, Verschlüsselung, Absender, Benutzer, Passwort
+   eintragen, speichern, dann **Testmail senden**. Kommt sie nicht an, steht der Grund
+   in der Meldung oben auf der Seite.
+2. **Alarmierung → E-Mail-Alarmierung:** Empfänger, Schwellwerte, „Monatsbericht an“.
+3. **Neuer Standort:** Token und Installationsbefehl notieren (wird nur einmal angezeigt).
+4. **Beim Standort Leitungen anlegen** (je Netz eine), bei Mobilfunk mit Gateway-IP und
+   GSM-Port.
+5. **Probe installieren** (siehe [INSTALLATION.md](INSTALLATION.md), Abschnitt Probe).
+   Danach erscheint sie beim Standort als „online“ mit Tunnel-Adresse.
+6. **Dashboards:** `https://notruf.example.lu/grafana/` (gleiche Anmeldung).
+
+Solange die Leitstelle die Umleitung nicht eingerichtet hat: bei den Leitungen als
+gewählte Nummer eine normale Testnummer eintragen, die auf den Server zeigt – **nicht 112**.
+
+## 11. Datensicherung
+
+Täglich ein Abzug der Datenbank, 14 Tage aufbewahrt:
+
+```bash
+sudo mkdir -p /var/backups/notrufmon && sudo chmod 700 /var/backups/notrufmon
+```
+
+```bash
+echo '15 2 * * * root cd /opt/notrufmon/deploy/server && docker compose exec -T db pg_dump -p 5433 -U notrufmon -Fc notrufmon > /var/backups/notrufmon/notrufmon-$(date +\%F).dump && find /var/backups/notrufmon -name "*.dump" -mtime +14 -delete' | sudo tee /etc/cron.d/notrufmon-backup
+```
+
+Zusätzlich sichern, am besten auf einen anderen Rechner:
+
+| Was | Wo | Warum |
+|---|---|---|
+| Datenbank-Abzüge | `/var/backups/notrufmon/` | Ergebnisse, Standorte, Leitungen, Einstellungen |
+| `.env`, `config.yaml`, `Caddyfile` | `/opt/notrufmon/deploy/server/` | Zugangsdaten und Konfiguration |
+| Zertifikat | `/opt/notrufmon/deploy/server/certs/` | sonst neues Zertifikat nötig |
+| WireGuard-Schlüssel des Servers | `/var/lib/docker/volumes/notrufmon_wg-data/_data/server.key` | geht er verloren, müssen **alle** Probes den Tunnel neu anmelden |
+
+Wiederherstellen (bei laufendem Stack):
+
+```bash
+sudo docker compose exec -T db pg_restore -p 5433 -U notrufmon -d notrufmon --clean --if-exists < /var/backups/notrufmon/notrufmon-DATUM.dump
+```
+
+```bash
+sudo docker compose restart app alerter
+```
+
+## 12. Updates
+
+```bash
+cd /opt/notrufmon && sudo git pull && cd deploy/server && sudo docker compose up -d --build
+```
+
+Das Datenbankschema wird beim Start der App automatisch ergänzt. Während des Neustarts
+(etwa eine Minute) lassen die Probes ihre Tests aus, weil sie keinen Test ankündigen
+können; ein gerade laufender Testanruf wird nicht gewertet. Dauert das Update länger als
+drei Prüfintervalle, meldet die Alarmierung „Prüfsystem: keine Testergebnisse“ – für
+geplante Updates vorher ein **Wartungsfenster** (alle Standorte, alle Netze) eintragen.
+
+Neue Einträge in `.env.example` oder `config.example.yaml` stehen in der
+Änderungsbeschreibung. Fehlt ein Pflichteintrag in `.env`, bricht
+`docker compose up` mit einer Meldung ab, welcher es ist.
+
+## 13. Fehlersuche
+
+| Beobachtung | Prüfen |
+|---|---|
+| Browser: Zertifikatsfehler | `openssl x509 -in certs/fullchain.pem -noout -enddate -ext subjectAltName`; Name und Ablauf. Zwischenzertifikat in `fullchain.pem`? |
+| Probe: „config fetch failed … CERTIFICATE_VERIFY_FAILED“ | interne CA: Probe mit `--ca ca.crt` installieren |
+| `docker compose up`: „set … in .env“ | Eintrag in `.env` fehlt |
+| App startet nicht, „permission denied“ für `config.yaml` | Schritt 7: `chgrp 991` und `chmod 640` |
+| Testanrufe kommen nicht an („Nicht zugestellt“) | `sudo docker compose logs app \| grep "incoming call"`; kommt nichts an: Firewall UDP 5060 für den SBC, `allowed_sources`, Umleitung der Leitstelle |
+| Ton fehlt („Ohne Ton“) trotz Annahme | UDP 21000–21999 für den SBC offen? Hinter NAT: `public_ip` gesetzt? |
+| Keine Alarm-Mails | Alarmierung → Testmail; ausgehender Port zum Mailserver offen? `sudo docker compose logs alerter` |
+| Probe ohne Tunnel | UDP 51820 von außen erreichbar? `sudo docker compose logs wireguard`; beim Standort „Tunnel zurücksetzen“, auf der Probe `install.sh --wireguard-renew` |
+| Grafana zeigt „permission denied for table“ | `sudo docker compose restart app` (setzt die Leserechte neu) |
+
+Logs eines Dienstes laufend ansehen:
+
+```bash
+sudo docker compose logs -f app
+```
