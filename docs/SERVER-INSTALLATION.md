@@ -407,6 +407,7 @@ Neue Einträge in `.env.example` oder `config.example.yaml` stehen in der
 | `docker compose up`: „set … in .env“ | Eintrag in `.env` fehlt |
 | App startet nicht, „permission denied“ für `config.yaml` | Schritt 7: `chgrp 991` und `chmod 640` |
 | Startseite: „Terminierung nicht registriert“ | Fehlercode auf der Seite Terminierung (401/403: Benutzer, Anmeldename, Passwort; keiner: Domain, Proxy, ausgehend UDP 5060 zur Plattform); `sudo docker compose logs app \| grep -i regist` |
+| „Rufnummer falsch“, übermittelt `anonymous` oder eine fremde Nummer | Welche Rufnummern-Header ankamen: `sudo docker compose exec -T db psql -p 5433 -U notrufmon -d notrufmon -c "SELECT time, raw->'identity_headers' FROM calls_in ORDER BY time DESC LIMIT 3"`. Kommt `anonymous`: bei der Leitung die **Absenderkennung** (P-Preferred-Identity) auf ein anderes Format stellen – die Probe übernimmt es innerhalb von 20 s |
 | Testanrufe kommen nicht an („Nicht zugestellt“) | `sudo docker compose logs app \| grep "incoming call"`; kommt nichts an: Firewall UDP 5060 für den SBC, `allowed_sources`, Umleitung der Leitstelle |
 | Ton fehlt („Ohne Ton“) trotz Annahme | UDP 21000–21999 für den SBC offen? Hinter NAT: `public_ip` gesetzt? |
 | Keine Alarm-Mails | Alarmierung → Testmail; ausgehender Port zum Mailserver offen? `sudo docker compose logs alerter` |

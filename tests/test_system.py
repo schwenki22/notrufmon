@@ -339,3 +339,19 @@ def test_termination_registration_in_web_ui(server):
         stop.set()
         th.join(2)
         sock.close()
+
+
+def test_identity_format_reaches_probe(server):
+    base, appmod = server
+    s = appmod.store()
+    lid = [ln for ln in s.lines("ettelbruck") if ln["label"] == "VoIP Test"][0]["id"]
+    cfg = s.probe_config(s.site("ettelbruck"), {"interval_s": 900, "call_s": 15, "gap_s": 30})
+    assert [ln for ln in cfg["lines"] if ln["id"] == lid][0]["identity_user"] == "+35220626375"   # default
+    row = s.line(lid)
+    _post(base, f"/admin/lines/{lid}", {"label": row["label"], "kind": row["kind"], "network": row["network"],
+                                        "cli": row["cli"], "target": row["target"], "sip_domain": row["sip_domain"],
+                                        "sip_port": row["sip_port"], "username": row["username"],
+                                        "identity": "national", "enabled": "1"})
+    cfg = s.probe_config(s.site("ettelbruck"), {"interval_s": 900, "call_s": 15, "gap_s": 30})
+    assert [ln for ln in cfg["lines"] if ln["id"] == lid][0]["identity_user"] == "20626375"
+    assert 'value="national" selected' in _get(base, f"/admin/lines/{lid}")

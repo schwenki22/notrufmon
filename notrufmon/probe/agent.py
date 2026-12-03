@@ -45,6 +45,14 @@ UPLOAD_S = 15
 GSM_S = 60
 
 
+def identity_headers(line: dict) -> list:
+    """P-Preferred-Identity with the line's test number (format chosen on the server): some
+    platforms only present the caller's number when the phone offers it this way."""
+    user = line.get("identity_user")
+    domain = (line.get("account") or {}).get("domain")
+    return [("P-Preferred-Identity", f"<sip:{user}@{domain}>")] if user and domain else []
+
+
 class Probe:
     def __init__(self, local: dict):
         self.server_url = local["server_url"].rstrip("/")
@@ -93,7 +101,7 @@ class Probe:
             log.info("[%s] test %s: calling %s for %.0f s", line["label"], tid, line["target"], call_s)
             self.in_test = True
             try:
-                res = await ua.call(line["target"], call_s)
+                res = await ua.call(line["target"], call_s, extra_headers=identity_headers(line))
             except Exception as e:
                 log.exception("[%s] test call crashed", line["label"])
                 res = {"success": False, "reason": f"internal error: {e}", "error": f"Probe-Fehler: {e}"}
