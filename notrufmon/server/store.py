@@ -17,8 +17,9 @@ from .results import normalize_number
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 SITE_FIELDS = ("name", "region", "enabled", "gw_host", "gw_api_port", "gw_api_user", "gw_api_password")
 LINE_FIELDS = ("label", "kind", "network", "cli", "target", "enabled", "sip_domain", "sip_port", "sip_proxy",
-               "username", "password", "auth_username", "register", "position", "gsm_port")
-KEEP_IF_EMPTY = ("password", "gw_api_password")
+               "username", "password", "auth_username", "register", "position", "gsm_port", "identity")
+IDENTITY_FORMATS = ("off", "e164", "plain", "national")
+KEEP_IF_EMPTY = ("password", "gw_api_password", "identity")
 HOST_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}")
 KINDS = ("voip", "mobile")
 
@@ -32,6 +33,19 @@ def valid_wg_key(key: str) -> bool:
         return len(base64.b64decode(key or "", validate=True)) == 32
     except (binascii.Error, ValueError):
         return False
+
+
+def identity_user(cli: str, fmt: str, country_code: str = "352") -> str | None:
+    """User part of the P-Preferred-Identity the probe sends for its test number (cli in E.164,
+    '+35220629993'): e164 '+35220629993', plain '35220629993', national '20629993', off None."""
+    digits = (cli or "").lstrip("+")
+    if fmt == "off" or not digits:
+        return None
+    if fmt == "plain":
+        return digits
+    if fmt == "national":
+        return digits[len(country_code):] if digits.startswith(country_code) else digits
+    return "+" + digits
 
 
 def hash_token(token: str) -> str:
@@ -107,6 +121,8 @@ def clean_line(data: dict, country_code: str = "352", partial: bool = False) -> 
                          ("username", "SIP-Benutzer")):
             if not out.get(k):
                 raise ValidationError(f"{label} fehlt")
+    if "identity" in out and out["identity"] not in IDENTITY_FORMATS:
+        raise ValidationError("Absenderkennung: aus, +352…, 352… oder national")
     if "kind" in out and out["kind"] not in KINDS:
         raise ValidationError("Art: voip oder mobile")
     if out.get("cli"):
@@ -271,6 +287,7 @@ class Store:
             "lines": [{"id": ln["id"], "label": ln["label"], "kind": ln["kind"], "network": ln["network"],
                        "cli": ln["cli"], "target": ln["target"],
                        "gsm_port": ln["gsm_port"] if ln["kind"] == "mobile" else None,
+                       "identity_user": identity_user(ln["cli"], ln.get("identity") or "e164", self.cc),
                        "account": {"username": ln["username"], "password": ln["password"],
                                    "auth_username": ln["auth_username"], "domain": ln["sip_domain"],
                                    "port": ln["sip_port"], "proxy": ln["sip_proxy"]},

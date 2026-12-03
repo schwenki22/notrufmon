@@ -140,3 +140,6 @@ ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_public_key text UNIQUE;
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_address text UNIQUE;
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_last_handshake timestamptz;
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_endpoint text;
+
+-- 0.9: identity the probe offers to the platform (P-Preferred-Identity): off | e164 | plain | national
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS identity text NOT NULL DEFAULT 'e164';

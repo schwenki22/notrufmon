@@ -126,7 +126,8 @@ class FakeUA:
     def __init__(self):
         self.calls = []
 
-    async def call(self, target, seconds):
+    async def call(self, target, seconds, extra_headers=None):
+        self.headers = extra_headers
         self.calls.append(target)
         return {"success": True, "sip_code": 200, "rx": {"audio_ok": True}}
 

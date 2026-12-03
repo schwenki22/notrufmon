@@ -40,6 +40,21 @@ def delivered_numbers(req) -> list[str]:
     return out
 
 
+IDENTITY_HEADERS = ("from", "p-asserted-identity", "p-preferred-identity", "privacy", "diversion",
+                    "history-info", "remote-party-id")
+
+
+def identity_headers(req) -> dict:
+    """Every header that can carry the caller's number, as received - for diagnosis when the
+    number arrives anonymous or as the number of a forwarding party (stored with the call)."""
+    out = {}
+    for h in IDENTITY_HEADERS:
+        vals = req.get_all(h)
+        if vals:
+            out[h] = vals
+    return out
+
+
 class Terminator:
     def __init__(self, registry: Registry, listen_port: int = 5060, allowed_sources: list | None = None,
                  peer: str = "127.0.0.1", local_ip: str | None = None, public_ip: str | None = None,
@@ -141,7 +156,8 @@ class Terminator:
     async def _on_invite(self, ua: UserAgent, req, addr) -> None:
         rec = {"id": str(uuid.uuid4()), "started_at": time.time(), "call_id": req.call_id,
                "src": f"{addr[0]}:{addr[1]}", "cli": delivered_numbers(req),
-               "dialed": parse_nameaddr(req.get("to", ""))[1], "ruri": req.uri}
+               "dialed": parse_nameaddr(req.get("to", ""))[1], "ruri": req.uri,
+               "identity_headers": identity_headers(req)}
         test = self.registry.call_started(rec)
         log.info("incoming call %s from %s (%s) -> test %s", req.call_id, ", ".join(rec["cli"]) or "-",
                  rec["src"], test["id"] if test else "none")

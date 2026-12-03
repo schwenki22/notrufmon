@@ -18,6 +18,13 @@
     <option value="" {% if not line.gsm_port %}selected{% endif %}>– (VoIP)</option>
     {% for p in range(1, 5) %}<option value="{{ p }}" {% if line.gsm_port == p %}selected{% endif %}>Port {{ p }}</option>{% endfor %}</select>
     <div class="muted">Mobilfunk: Steckplatz der SIM (TG200: 1 oder 2) – für Netz und Signal</div></div>
+  <div><label for="identity">Absenderkennung (P-Preferred-Identity)</label><select id="identity" name="identity">
+    {% set idf = line.identity or 'e164' %}
+    <option value="e164" {% if idf == 'e164' %}selected{% endif %}>+352… (international)</option>
+    <option value="plain" {% if idf == 'plain' %}selected{% endif %}>352… (ohne +)</option>
+    <option value="national" {% if idf == 'national' %}selected{% endif %}>national (ohne 352)</option>
+    <option value="off" {% if idf == 'off' %}selected{% endif %}>aus</option></select>
+    <div class="muted">Testrufnummer, die die Probe der Plattform als Absender anbietet – manche Plattformen zeigen die Nummer sonst nicht an</div></div>
   <div><label>Optionen</label>
     <label style="font-weight:normal"><input type="checkbox" name="register" value="1" {% if line.register %}checked{% endif %}> registrieren (aus = Gateway/Trunk ohne REGISTER)</label>
     <label style="font-weight:normal"><input type="checkbox" name="enabled" value="1" {% if line.enabled %}checked{% endif %}> aktiv</label></div>
