@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Benutzer</h1>
+<div class="card muted">
+<b>Admin:</b> alles, auch Standorte, Leitungen, Terminierung, Prüfplan, Alarmierung, Mailserver und Benutzer ·
+<b>Bediener:</b> alles ansehen, „Testdurchlauf jetzt“, Wartungsfenster · <b>Leser:</b> nur ansehen (Standorte, Testanrufe, Berichte, Grafana).
+In Grafana ist ein Admin Admin, alle anderen nur Betrachter.
+</div>
+<div class="card scroll">
+<table><tr><th>Benutzer</th><th>Rolle</th><th>aktiv</th><th>letzte Anmeldung</th><th></th><th>Neues Passwort</th><th></th></tr>
+{% for u in rows %}<tr>
+<td><b>{{ u.username }}</b>{% if u.username == user.username %} <span class="pill">ich</span>{% endif %}
+  {% if u.locked_until and u.locked_until > now %}<br><span class="warn">gesperrt bis {{ u.locked_until|lt('%H:%M') }}</span>{% endif %}</td>
+<td colspan="3"><form method="post" action="/admin/users/{{ u.username }}" class="actions">
+  <select name="role" style="max-width:150px">{% for k, l in roles.items() %}<option value="{{ k }}" {% if u.role == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <label style="font-weight:normal;margin:0"><input type="checkbox" name="enabled" value="1" {% if u.enabled %}checked{% endif %}> aktiv</label>
+  <span class="muted">{{ u.last_login|lt('%d.%m.%Y %H:%M') if u.last_login else 'nie' }}</span>
+  <button type="submit" class="secondary">Speichern</button></form></td>
+<td></td>
+<td><form method="post" action="/admin/users/{{ u.username }}/password" class="actions">
+  <input type="password" name="password" autocomplete="new-password" placeholder="mind. {{ min_pw }} Zeichen" style="max-width:200px" required>
+  <button type="submit" class="secondary">Setzen</button></form></td>
+<td>{% if u.username != user.username %}<form method="post" action="/admin/users/{{ u.username }}/delete" onsubmit="return confirm('Benutzer {{ u.username }} löschen?')"><button type="submit" class="danger">Löschen</button></form>{% endif %}</td>
+</tr>{% endfor %}
+</table></div>
+<form method="post" action="/admin/users/new" class="card"><h2>Neuer Benutzer</h2><div class="grid">
+  <div><label for="username">Benutzername</label><input type="text" id="username" name="username" required></div>
+  <div><label for="role">Rolle</label><select id="role" name="role">{% for k, l in roles.items() %}<option value="{{ k }}" {% if k == 'viewer' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+  <div><label for="password">Passwort</label><input type="password" id="password" name="password" autocomplete="new-password" placeholder="mind. {{ min_pw }} Zeichen" required></div>
+</div><p class="actions"><button type="submit">Anlegen</button></p></form>
+{% endblock %}

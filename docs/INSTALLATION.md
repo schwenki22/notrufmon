@@ -86,8 +86,9 @@ fielen; Einzelausfälle; Wartungsfenster; Störungen der Messtechnik; gemeldete 
 
 Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über Caddy).
 
-- **Anmeldung:** dieselbe wie für die Weboberfläche. Caddy gibt den Benutzernamen an
-  Grafana weiter; `WEB_USER` ist dort Administrator, ein zweiter Login entfällt.
+- **Anmeldung:** dieselbe wie für die Weboberfläche. Caddy fragt vor jedem Aufruf die App,
+  wer angemeldet ist, und gibt Benutzer und Rolle an Grafana weiter (Admin → Admin,
+  Bediener und Leser → nur ansehen); ein zweiter Login entfällt.
 - **Datenbank:** Grafana liest mit dem Benutzer `grafana_ro`. Die App legt ihn bei jedem
   Start an bzw. setzt sein Passwort aus `GRAFANA_DB_PASSWORD`. Er darf nur lesen und sieht
   keine SIP-Passwörter, kein API-Passwort des Gateways und keine Probe-Tokens.

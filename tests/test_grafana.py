@@ -78,6 +78,7 @@ def test_queries_run_read_only(ro_conn, network, site):
 def test_secrets_invisible_and_read_only(ro_conn):
     import psycopg
     for sql in ("SELECT password FROM lines", "SELECT token_hash FROM sites", "SELECT gw_api_password FROM sites",
-                "SELECT * FROM lines", "SELECT * FROM settings", "DELETE FROM tests"):
+                "SELECT * FROM lines", "SELECT * FROM settings", "SELECT * FROM users",
+                "SELECT * FROM audit_log", "DELETE FROM tests"):
         with pytest.raises(psycopg.Error):
             ro_conn.execute(sql)

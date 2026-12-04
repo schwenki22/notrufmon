@@ -1,6 +1,7 @@
-"""Web UI: sites (probes), their lines, test results. Behind Caddy Basic-Auth.
+"""Web UI: sites (probes), their lines, test results, settings, users.
 
-All state-changing requests are POSTs whose Origin/Referer must match the host."""
+Login and role check happen in the app middleware (auth.RULES) before any route here
+runs. All state-changing requests are POSTs whose Origin/Referer must match the host."""
 from __future__ import annotations
 
 import datetime as dt
@@ -14,6 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .. import __version__
+from . import auth
 from .results import CLASSES
 from .store import LINE_FIELDS, SITE_FIELDS, ValidationError
 
@@ -47,10 +49,18 @@ _env.globals["res_css"] = lambda r: RES_CSS.get(r, "res-bad")
 _env.globals["pct_css"] = lambda v: "muted" if v is None else ("ok" if v >= 99.9 else ("warn" if v >= 99 else "bad"))
 
 
-def _render(name: str, **ctx) -> HTMLResponse:
+def _render(name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+    user = auth.current_user.get()
     ctx.setdefault("version", __version__)
     ctx.setdefault("tzname", _app().cfg().web.get("timezone") or "Europe/Luxembourg")
-    return HTMLResponse(_env.get_template(name).render(**ctx))
+    ctx.setdefault("user", user)
+    ctx.setdefault("can", lambda role: auth.allowed(user, role))
+    ctx.setdefault("ROLE_LABELS", auth.ROLE_LABELS)
+    return HTMLResponse(_env.get_template(name).render(**ctx), status_code=status_code)
+
+
+def forbidden() -> HTMLResponse:
+    return _render("forbidden.html", status_code=403)
 
 
 def _check_origin(request: Request) -> None:
@@ -564,3 +574,123 @@ async def schedule_save(request: Request):
     log.info("admin: schedule saved %s", values)
     return _redirect("/schedule", msg="Gespeichert – die Probes übernehmen den Prüfplan innerhalb von etwa 20 s "
                      "(nach dem gerade laufenden Test).")
+
+
+# ----------------------------------------------------------------------------- login, account, users, audit
+def _safe_next(nxt: str | None) -> str:
+    nxt = nxt or "/admin/"
+    return nxt if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else "/admin/"
+
+
+def _set_session(resp, request: Request, user: dict) -> None:
+    resp.set_cookie(auth.COOKIE, auth.make_cookie(_app().store(), user), max_age=auth.LIFETIME_S, path="/",
+                    httponly=True, samesite="lax", secure=request.url.scheme == "https")
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(next: str = "", err: str = "", msg: str = "") -> HTMLResponse:
+    any_user = await run_in_threadpool(_app().users().any)
+    return _render("login.html", next=_safe_next(next), err=err, msg=msg, no_users=not any_user)
+
+
+@router.post("/login")
+async def login(request: Request):
+    _check_origin(request)
+    form = dict(await request.form())
+    username, nxt = str(form.get("username") or "").strip(), _safe_next(form.get("next"))
+    try:
+        user = await run_in_threadpool(_app().users().authenticate, username, str(form.get("password") or ""))
+    except auth.AuthError as e:
+        await run_in_threadpool(auth.audit, _app().db(), username[:64] or "-", "Anmeldung fehlgeschlagen",
+                                request.client.host if request.client else "")
+        return RedirectResponse(f"/admin/login?next={quote(nxt)}&err={quote(str(e))}", status_code=303)
+    await run_in_threadpool(auth.audit, _app().db(), user["username"], "Anmeldung",
+                            request.client.host if request.client else "")
+    resp = RedirectResponse(nxt, status_code=303)
+    await run_in_threadpool(_set_session, resp, request, user)
+    return resp
+
+
+@router.post("/logout")
+async def logout(request: Request):
+    _check_origin(request)
+    resp = RedirectResponse("/admin/login?msg=" + quote("Abgemeldet."), status_code=303)
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+@router.get("/account", response_class=HTMLResponse)
+async def account_page(msg: str = "", err: str = "") -> HTMLResponse:
+    return _render("account.html", msg=msg, err=err)
+
+
+@router.post("/account")
+async def account_save(request: Request):
+    _check_origin(request)
+    form = dict(await request.form())
+    me = auth.current_user.get()
+    if not auth.check_password(str(form.get("old") or ""), me["password_hash"]):
+        return _redirect("/account", err="Das bisherige Passwort stimmt nicht")
+    if form.get("new") != form.get("new2"):
+        return _redirect("/account", err="Die beiden neuen Passwörter sind nicht gleich")
+    try:
+        await run_in_threadpool(_app().users().set_password, me["username"], str(form.get("new") or ""))
+    except auth.AuthError as e:
+        return _redirect("/account", err=str(e))
+    resp = _redirect("/account", msg="Passwort geändert. Andere Sitzungen dieses Benutzers sind abgemeldet.")
+    user = await run_in_threadpool(_app().users().get, me["username"])
+    await run_in_threadpool(_set_session, resp, request, user)      # stay logged in here
+    return resp
+
+
+@router.get("/users", response_class=HTMLResponse)
+async def users_page(msg: str = "", err: str = "") -> HTMLResponse:
+    rows = await run_in_threadpool(_app().users().list)
+    return _render("users.html", rows=rows, roles=auth.ROLE_LABELS, now=dt.datetime.now(dt.timezone.utc),
+                   min_pw=auth.MIN_PASSWORD, msg=msg, err=err)
+
+
+async def _users_call(fn, *args, ok: str):
+    try:
+        await run_in_threadpool(fn, *args)
+    except auth.AuthError as e:
+        return _redirect("/users", err=str(e))
+    return _redirect("/users", msg=ok)
+
+
+@router.post("/users/new")
+async def users_new(request: Request):
+    _check_origin(request)
+    f = dict(await request.form())
+    return await _users_call(_app().users().create, str(f.get("username") or ""), str(f.get("password") or ""),
+                             str(f.get("role") or ""), ok=f"Benutzer {f.get('username')} angelegt.")
+
+
+@router.post("/users/{username}")
+async def users_update(request: Request, username: str):
+    _check_origin(request)
+    f = dict(await request.form())
+    return await _users_call(_app().users().update, username, str(f.get("role") or ""), f.get("enabled") == "1",
+                             ok=f"Benutzer {username} gespeichert.")
+
+
+@router.post("/users/{username}/password")
+async def users_password(request: Request, username: str):
+    _check_origin(request)
+    f = dict(await request.form())
+    return await _users_call(_app().users().set_password, username, str(f.get("password") or ""),
+                             ok=f"Neues Passwort für {username} gesetzt; seine Sitzungen sind abgemeldet.")
+
+
+@router.post("/users/{username}/delete")
+async def users_delete(request: Request, username: str):
+    _check_origin(request)
+    if username == auth.current_user.get()["username"]:
+        return _redirect("/users", err="Den eigenen Benutzer kann man nicht löschen")
+    return await _users_call(_app().users().delete, username, ok=f"Benutzer {username} gelöscht.")
+
+
+@router.get("/audit", response_class=HTMLResponse)
+async def audit_page() -> HTMLResponse:
+    rows = await run_in_threadpool(auth.recent_audit, _app().db(), 300)
+    return _render("audit.html", rows=rows)

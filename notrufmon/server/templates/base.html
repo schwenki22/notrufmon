@@ -12,7 +12,7 @@
             --accent:#7aa2ff; --ok:#4cc26b; --warn:#f0b44c; --bad:#ff6b6b; --code:#232733; } }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:20px; align-items:center; flex-wrap:wrap; }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
   header b { font-size:17px; } header a { color:var(--fg); text-decoration:none; } header a:hover { color:var(--accent); }
   main { max-width:1200px; margin:0 auto; padding:20px 16px 60px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; margin-bottom:16px; }
@@ -39,7 +39,21 @@
 </style>
 </head>
 <body>
-<header><b>notrufmon</b><a href="/admin/">Standorte</a><a href="/admin/sites/new">Neuer Standort</a><a href="/admin/tests">Testanrufe</a><a href="/admin/schedule">Prüfplan</a><a href="/admin/termination">Terminierung</a><a href="/admin/alerting">Alarmierung</a><a href="/admin/reports">Berichte</a><a href="/grafana/">Dashboards</a><span class="muted">v{{ version }}</span></header>
+<header><b>notrufmon</b>
+{% if user %}
+  <a href="/admin/">Standorte</a>
+  {% if can('admin') %}<a href="/admin/sites/new">Neuer Standort</a>{% endif %}
+  <a href="/admin/tests">Testanrufe</a>
+  {% if can('admin') %}<a href="/admin/schedule">Prüfplan</a><a href="/admin/termination">Terminierung</a>{% endif %}
+  {% if can('operator') %}<a href="/admin/alerting">{{ 'Alarmierung' if can('admin') else 'Wartung' }}</a>{% endif %}
+  <a href="/admin/reports">Berichte</a><a href="/grafana/">Dashboards</a>
+  {% if can('admin') %}<a href="/admin/users">Benutzer</a><a href="/admin/audit">Protokoll</a>{% endif %}
+  <span style="margin-left:auto;display:flex;gap:10px;align-items:center;white-space:nowrap">
+    <span class="muted"><a href="/admin/account">{{ user.username }}</a> · {{ ROLE_LABELS[user.role] }}</span>
+    <form method="post" action="/admin/logout" style="margin:0"><button type="submit" class="secondary" style="padding:3px 9px;font-size:13px">Abmelden</button></form>
+    <span class="muted">v{{ version }}</span></span>
+{% else %}<span class="muted" style="margin-left:auto">v{{ version }}</span>{% endif %}
+</header>
 <main>
 {% if msg %}<div class="card msg">{{ msg }}</div>{% endif %}
 {% if err %}<div class="card err">{{ err }}</div>{% endif %}

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card err"><h1>Keine Berechtigung</h1>
+<p>Für diese Seite oder Aktion reicht die Rolle <b>{{ ROLE_LABELS[user.role] if user else '' }}</b> nicht. Eine Admin-Person kann die Rolle unter „Benutzer“ ändern.</p>
+<p><a href="/admin/">zur Übersicht</a></p></div>
+{% endblock %}

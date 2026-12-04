@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width:440px;margin:40px auto">
+<h1>Anmeldung</h1>
+{% if no_users %}
+<p class="bad">Es gibt noch keinen Benutzer.</p>
+<p class="muted">Den ersten Admin auf dem Server anlegen (fragt nach dem Passwort):</p>
+<pre>cd /opt/notrufmon/deploy/server
+sudo docker compose exec app python -m notrufmon.server.users create-admin BENUTZERNAME</pre>
+{% else %}
+<form method="post" action="/admin/login">
+  <input type="hidden" name="next" value="{{ next }}">
+  <label for="username">Benutzername</label><input type="text" id="username" name="username" autocomplete="username" autofocus required>
+  <label for="password">Passwort</label><input type="password" id="password" name="password" autocomplete="current-password" required>
+  <p class="actions"><button type="submit">Anmelden</button></p>
+</form>
+{% endif %}
+</div>
+{% endblock %}

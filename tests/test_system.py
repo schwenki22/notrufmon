@@ -2,6 +2,7 @@
 the probe announces, calls, reports; the termination answers; the result lands in the DB
 and in the web UI. Skipped without a test database (NOTRUFMON_TEST_DSN)."""
 import asyncio
+import http.cookiejar
 import json
 import os
 import re
@@ -18,7 +19,11 @@ psycopg = pytest.importorskip("psycopg")
 uvicorn = pytest.importorskip("uvicorn")
 
 DSN = os.environ.get("NOTRUFMON_TEST_DSN", "postgresql://notrufmon:notrufmon@127.0.0.1:5432/notrufmon_test")
-TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings", "alert_state", "alert_log", "maintenance"]
+TABLES = ["lines", "sites", "tests", "calls_in", "probe_health", "settings", "alert_state", "alert_log", "maintenance",
+          "users", "audit_log"]
+ADMIN = ("admin-test", "Admin-Passwort-1")
+# all web UI requests of these tests run as a logged-in admin (cookie jar)
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
 def _free_port() -> int:
@@ -63,6 +68,8 @@ def server(tmp_path_factory):
             time.sleep(0.1)
     while "terminator" not in appmod._state:
         time.sleep(0.05)
+    appmod.users().create(ADMIN[0], ADMIN[1], "admin")
+    _post(base, "/admin/login", {"username": ADMIN[0], "password": ADMIN[1]})
     yield base, appmod
     srv.should_exit = True
     th.join(5)
@@ -71,12 +78,12 @@ def server(tmp_path_factory):
 def _post(base, path, data):
     req = urllib.request.Request(base + path, data=urllib.parse.urlencode(data).encode(), method="POST",
                                  headers={"Origin": base, "Content-Type": "application/x-www-form-urlencoded"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with OPENER.open(req, timeout=10) as r:
         return r.read().decode()
 
 
 def _get(base, path):
-    with urllib.request.urlopen(base + path, timeout=10) as r:
+    with OPENER.open(base + path, timeout=10) as r:
         return r.read().decode()
 
 
@@ -154,7 +161,7 @@ def test_admin_requires_same_origin(server):
     base, _ = server
     req = urllib.request.Request(base + "/admin/sites/new", data=b"id=x&name=x", method="POST")
     with pytest.raises(urllib.error.HTTPError) as e:
-        urllib.request.urlopen(req)
+        OPENER.open(req)
     assert e.value.code == 403
 
 
@@ -237,10 +244,10 @@ def test_report_pages(server):
     page = _get(base, "/admin/reports?preset=this_month")
     assert "Verfügbarkeitsbericht" in page and "Je Netz" in page and "VoIP A" in page and "Ausfälle" in page
     assert "/admin/reports/pdf?" in page
-    with urllib.request.urlopen(base + "/admin/reports/pdf?preset=this_month", timeout=30) as r:
+    with OPENER.open(base + "/admin/reports/pdf?preset=this_month", timeout=30) as r:
         assert r.headers["Content-Type"] == "application/pdf" and r.read(4) == b"%PDF"
         assert "notruf112-verfuegbarkeit-" in r.headers["Content-Disposition"]
-    with urllib.request.urlopen(base + "/admin/reports/csv?preset=7d&network=VoIP+A", timeout=30) as r:
+    with OPENER.open(base + "/admin/reports/csv?preset=7d&network=VoIP+A", timeout=30) as r:
         text = r.read().decode("utf-8-sig")
         assert text.startswith("Zeit;Standort;") and "VoIP Test" in text and "testanrufe" in \
             r.headers["Content-Disposition"]

@@ -23,10 +23,14 @@ import logging
 import os
 import time
 
+from urllib.parse import quote
+
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from .. import __version__
+from . import auth
 from .config import Config
 from .db import Database
 from .registry import Registry
@@ -55,6 +59,16 @@ def store() -> Store:
     if "store" not in _state:
         _state["store"] = Store(db(), cfg().country_code)
     return _state["store"]
+
+
+def users() -> auth.Users:
+    if "users" not in _state:
+        _state["users"] = auth.Users(db())
+    return _state["users"]
+
+
+def session_user(cookie: str | None) -> dict | None:
+    return auth.read_cookie(store(), users(), cookie)
 
 
 def registry() -> Registry:
@@ -192,6 +206,45 @@ async def _json(request: Request) -> dict:
     if not isinstance(body, dict):
         raise HTTPException(400, "expected an object")
     return body
+
+
+@app.middleware("http")
+async def admin_auth(request: Request, call_next):
+    """Login and role check for every /admin request (rules: auth.RULES); audit log of changes."""
+    path = request.url.path
+    if not path.startswith("/admin"):
+        return await call_next(request)
+    role = auth.required_role(request.method, path)
+    user = await run_in_threadpool(session_user, request.cookies.get(auth.COOKIE))
+    token = auth.current_user.set(user)
+    try:
+        if not auth.allowed(user, role):
+            if user is None:
+                if request.method == "GET":
+                    target = path + (f"?{request.url.query}" if request.url.query else "")
+                    return RedirectResponse(f"/admin/login?next={quote(target)}", status_code=303)
+                return HTMLResponse("Bitte zuerst anmelden: <a href=\"/admin/login\">Anmeldung</a>", status_code=401)
+            from .admin import forbidden
+            return forbidden()
+        resp = await call_next(request)
+        if request.method == "POST" and user and resp.status_code < 400 and path not in ("/admin/login",):
+            asyncio.get_running_loop().run_in_executor(None, auth.audit, db(), user["username"],
+                                                       auth.describe(path), path)
+        return resp
+    finally:
+        auth.current_user.reset(token)
+
+
+@app.get("/auth/grafana")
+def grafana_auth(request: Request):
+    """Asked by Caddy (forward_auth) before every Grafana request: who is logged in, which
+    Grafana role. Not logged in: off to the login page, back to Grafana afterwards."""
+    u = session_user(request.cookies.get(auth.COOKIE))
+    if u is None:
+        nxt = request.headers.get("x-forwarded-uri") or "/grafana/"
+        return RedirectResponse(f"/admin/login?next={quote(nxt)}", status_code=302)
+    return Response(status_code=200, headers={"X-WEBAUTH-USER": u["username"],
+                                              "X-WEBAUTH-ROLE": auth.GRAFANA_ROLE[u["role"]]})
 
 
 @app.get("/healthz")

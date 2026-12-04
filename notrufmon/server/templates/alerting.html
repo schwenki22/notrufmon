@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Alarmierung &amp; Wartung</h1>
+<h1>{{ 'Alarmierung & Wartung' if can('admin') else 'Wartung & Störungen' }}</h1>
 
 <div class="card">
 <h2>Offene Störungen</h2>
@@ -38,6 +38,7 @@ Ein Fenster für einen Standort deckt nur dessen Leitungen und Probe ab, eines f
 {% endif %}
 </div>
 
+{% if can('admin') %}
 <div class="card">
 <h2>E-Mail-Alarmierung</h2>
 {% if smtp_ready %}<p class="muted">Versand über <code>{{ smtp.host }}{% if smtp.port %}:{{ smtp.port }}{% endif %}</code> als <code>{{ smtp.from }}</code>{% if smtp.source == 'config.yaml' %} (aus <code>config.yaml</code>){% endif %}</p>
@@ -81,6 +82,7 @@ Prüfsystem ohne Testergebnisse. Eine zweite Mail kommt, wenn es wieder geht. Al
 <p class="muted">Das Passwort wird in der Datenbank gespeichert (wie die SIP-Passwörter), nie wieder angezeigt und ist für Grafana nicht lesbar. Der Server muss den Mailserver ausgehend erreichen (TCP 587 / 465 / 25).</p>
 </div>
 
+{% endif %}
 <div class="card scroll">
 <h2>Verlauf</h2>
 {% if log %}<table><tr><th>Zeit</th><th>Meldung</th><th>Mail</th></tr>
