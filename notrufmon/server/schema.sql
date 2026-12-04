@@ -143,3 +143,24 @@ ALTER TABLE sites ADD COLUMN IF NOT EXISTS wg_endpoint text;
 
 -- 0.9: identity the probe offers to the platform (P-Preferred-Identity): off | e164 | plain | national
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS identity text NOT NULL DEFAULT 'e164';
+
+-- 0.11: users of the web UI / Grafana and the audit log of changes
+CREATE TABLE IF NOT EXISTS users (
+  id             serial PRIMARY KEY,
+  username       text UNIQUE NOT NULL,
+  password_hash  text NOT NULL,
+  role           text NOT NULL DEFAULT 'viewer',      -- admin | operator | viewer
+  enabled        boolean NOT NULL DEFAULT true,
+  failed         integer NOT NULL DEFAULT 0,
+  locked_until   timestamptz,
+  last_login     timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id        bigserial PRIMARY KEY,
+  time      timestamptz NOT NULL DEFAULT now(),
+  username  text NOT NULL,
+  action    text NOT NULL,
+  detail    text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS audit_log_time ON audit_log (time DESC);

@@ -73,7 +73,8 @@ services:
 
   grafana:
     # dashboards (Lagebild, Verlauf); reads the database as grafana_ro (read-only, no passwords)
-    # Login: Caddy Basic-Auth hands the user name over (auth proxy); WEB_USER is Grafana admin.
+    # Login: the app tells Caddy who is logged in and with which role (auth proxy):
+    # notrufmon Admin -> Grafana Admin, Bediener / Leser -> Grafana Viewer.
     image: grafana/grafana-oss:11.3.1
     network_mode: host
     restart: unless-stopped
@@ -87,10 +88,11 @@ services:
       GF_AUTH_PROXY_HEADER_NAME: X-WEBAUTH-USER
       GF_AUTH_PROXY_HEADER_PROPERTY: username
       GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
+      GF_AUTH_PROXY_HEADERS: "Role:X-WEBAUTH-ROLE"
       GF_AUTH_PROXY_WHITELIST: 127.0.0.1
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_AUTH_DISABLE_SIGNOUT_MENU: "true"
-      GF_SECURITY_ADMIN_USER: ${WEB_USER}
+      GF_SECURITY_ADMIN_USER: grafana-intern
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
@@ -113,8 +115,6 @@ services:
     restart: unless-stopped
     environment:
       NOTRUFMON_DOMAIN: ${NOTRUFMON_DOMAIN:?set NOTRUFMON_DOMAIN in .env}
-      WEB_USER: ${WEB_USER:?set WEB_USER in .env}
-      WEB_PASSWORD_HASH: ${WEB_PASSWORD_HASH:?set WEB_PASSWORD_HASH in .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./certs:/certs:ro          # own certificate: fullchain.pem + privkey.pem

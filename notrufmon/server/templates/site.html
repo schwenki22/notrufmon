@@ -4,15 +4,15 @@
 <div class="card actions">
   {% if ov.online %}<span class="ok">Probe online</span>{% elif ov.health %}<span class="bad">Probe offline</span>{% else %}<span class="muted">Probe hat sich noch nie gemeldet</span>{% endif %}
   <span class="muted">{{ ov.seen }}{% if ov.health %} · v{{ ov.health.version }} · {{ ov.health.remote_ip }}{% endif %}</span>
-  <form method="post" action="/admin/sites/{{ site.id }}/testcall"><button type="submit" class="secondary">Testdurchlauf jetzt</button></form>
-  <form method="post" action="/admin/sites/{{ site.id }}/token" onsubmit="return confirm('Neuen Token erzeugen? Der alte wird sofort ungültig.')"><button type="submit" class="secondary">Neuer Probe-Token</button></form>
+  {% if can('operator') %}<form method="post" action="/admin/sites/{{ site.id }}/testcall"><button type="submit" class="secondary">Testdurchlauf jetzt</button></form>{% endif %}
+  {% if can('admin') %}<form method="post" action="/admin/sites/{{ site.id }}/token" onsubmit="return confirm('Neuen Token erzeugen? Der alte wird sofort ungültig.')"><button type="submit" class="secondary">Neuer Probe-Token</button></form>{% endif %}
 </div>
 
 {% if ov.wg.enabled %}<div class="card actions"><b>Fernwartung (WireGuard)</b>
   {% if ov.wg.address %}<span class="{{ 'ok' if ov.wg.up else 'bad' }}">{{ ov.wg.address }}</span>
   <span class="muted">{% if ov.wg.handshake %}letzte Verbindung {{ ov.wg.handshake }}{% else %}noch nie verbunden{% endif %}{% if ov.wg.endpoint %} · von {{ ov.wg.endpoint }}{% endif %}</span>
   <code>ssh BENUTZER@{{ ov.wg.address }}</code>
-  <form method="post" action="/admin/sites/{{ site.id }}/wireguard/reset" onsubmit="return confirm('Tunnel zurücksetzen? Danach auf der Probe install.sh --wireguard-renew ausführen.')"><button type="submit" class="secondary">Tunnel zurücksetzen</button></form>
+  {% if can('admin') %}<form method="post" action="/admin/sites/{{ site.id }}/wireguard/reset" onsubmit="return confirm('Tunnel zurücksetzen? Danach auf der Probe install.sh --wireguard-renew ausführen.')"><button type="submit" class="secondary">Tunnel zurücksetzen</button></form>{% endif %}
   {% else %}<span class="muted">Probe hat noch keinen Tunnel angemeldet (geschieht bei install.sh)</span>{% endif %}
 </div>{% endif %}
 
@@ -25,13 +25,13 @@
   {% if g.up is sameas false %}<span class="bad">Port {{ l.gsm_port }} nicht bereit</span>{% elif g.registered %}<span class="ok">{{ g.network or '?' }}</span>{% if g.roaming %} <span class="pill">Roaming</span>{% endif %}{% else %}<span class="bad">nicht eingebucht</span>{% endif %}
   {% if g.signal_dbm is not none %}<br><span class="muted">{{ g.signal_dbm }} dBm (CSQ {{ g.csq }})</span>{% endif %}{% endif %}</td>
 <td>{% if x.last %}<span class="{{ res_css(x.last.result) }}">{{ CLASSES[x.last.result] }}</span> <span class="muted">{{ x.last.time|lt }}</span>{% if x.last.reason %}<br><span class="muted">{{ x.last.reason }}</span>{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>
-<td>{% if x.av.pct is not none %}{{ x.av.pct }} %{% else %}–{% endif %}</td><td><a href="/admin/lines/{{ l.id }}">bearbeiten</a></td></tr>
+<td>{% if x.av.pct is not none %}{{ x.av.pct }} %{% else %}–{% endif %}</td><td>{% if can('admin') %}<a href="/admin/lines/{{ l.id }}">bearbeiten</a>{% endif %}</td></tr>
 {% endfor %}</table>{% else %}<p class="muted">Noch keine Leitung.</p>{% endif %}
 </div>
 
-<details class="card"><summary><b>Leitung hinzufügen</b></summary>
+{% if can('admin') %}<details class="card"><summary><b>Leitung hinzufügen</b></summary>
 <form method="post" action="/admin/sites/{{ site.id }}/lines/new">{% include "line_fields.html" %}
-<p class="actions"><button type="submit">Leitung anlegen</button></p></form></details>
+<p class="actions"><button type="submit">Leitung anlegen</button></p></form></details>{% endif %}
 
 <div class="card scroll"><h2>Letzte Testanrufe</h2>
 {% if tests %}<table><tr><th>Zeit</th><th>Leitung</th><th>Ergebnis</th><th>Grund</th><th>Rufnummer übermittelt</th><th>Ton ↑ / ↓</th></tr>
@@ -42,7 +42,7 @@
 </table>{% else %}<p class="muted">Noch keine Tests.</p>{% endif %}
 </div>
 
-<h2>Einstellungen</h2>
+{% if can('admin') %}<h2>Einstellungen</h2>
 <form method="post" action="/admin/sites/{{ site.id }}"><div class="card"><div class="grid">
   <div><label for="name">Name</label><input type="text" id="name" name="name" value="{{ site.name }}"></div>
   <div><label for="region">Region</label><input type="text" id="region" name="region" value="{{ site.region }}"></div>
@@ -55,5 +55,5 @@
 </div><p class="actions"><button type="submit">Speichern</button></p></div></form>
 <div class="card err"><h2>Standort löschen</h2><form method="post" action="/admin/sites/{{ site.id }}/delete">
 <p>Entfernt Standort, Leitungen und Probe-Zugang. Testergebnisse bleiben erhalten. Zur Bestätigung <code>{{ site.id }}</code> eintippen:</p>
-<div class="actions"><input type="text" name="confirm" style="max-width:240px"><button type="submit" class="danger">Endgültig löschen</button></div></form></div>
+<div class="actions"><input type="text" name="confirm" style="max-width:240px"><button type="submit" class="danger">Endgültig löschen</button></div></form></div>{% endif %}
 {% endblock %}

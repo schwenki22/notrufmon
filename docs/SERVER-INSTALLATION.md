@@ -204,17 +204,11 @@ Verbindung ab: keine Ankündigung, also auch keine Testanrufe, und die Alarmieru
 
 ### `.env` – Zugangsdaten
 
-Vier lange Zufallswerte erzeugen (für `DB_PASSWORD`, `GRAFANA_DB_PASSWORD`,
+Drei lange Zufallswerte erzeugen (für `DB_PASSWORD`, `GRAFANA_DB_PASSWORD`,
 `GRAFANA_ADMIN_PASSWORD`):
 
 ```bash
 openssl rand -hex 24
-```
-
-Passwort-Hash für die Anmeldung an Weboberfläche und Grafana:
-
-```bash
-sudo docker run --rm caddy:2.8.4 caddy hash-password --plaintext 'GEWAEHLTES-PASSWORT'
 ```
 
 ```bash
@@ -227,8 +221,6 @@ sudo nano .env
 | `DB_PASSWORD` | Zufallswert |
 | `GRAFANA_DB_PASSWORD` | anderer Zufallswert |
 | `GRAFANA_ADMIN_PASSWORD` | dritter Zufallswert (wird im Alltag nicht gebraucht) |
-| `WEB_USER` | Benutzername für die Anmeldung, z. B. `notruf` |
-| `WEB_PASSWORD_HASH` | Ausgabe von `hash-password`, **in einfachen Anführungszeichen** |
 | `SMTP_PASSWORD` | leer lassen; der Mailserver wird in der Weboberfläche eingetragen |
 | `TERM_SIP_PASSWORD` | leer lassen; nur nötig, wenn die registrierte Rufnummer in `config.yaml` statt in der Weboberfläche steht |
 
@@ -335,7 +327,24 @@ curl -s https://notruf.example.lu/healthz
 
 ## 10. Erste Schritte in der Weboberfläche
 
-`https://notruf.example.lu/admin/`, Anmeldung mit `WEB_USER` und dem Passwort.
+Zuerst den ersten Admin anlegen (fragt zweimal nach dem Passwort, mindestens 10 Zeichen):
+
+```bash
+cd /opt/notrufmon/deploy/server && sudo docker compose exec app python -m notrufmon.server.users create-admin BENUTZERNAME
+```
+
+Dann `https://notruf.example.lu/admin/` öffnen und mit diesem Benutzer anmelden. Weitere
+Benutzer legt ein Admin unter **Benutzer** an:
+
+| Rolle | darf |
+|---|---|
+| Admin | alles: Standorte, Leitungen, Terminierung, Prüfplan, Alarmierung, Mailserver, Benutzer |
+| Bediener | alles ansehen, „Testdurchlauf jetzt“, Wartungsfenster eintragen |
+| Leser | nur ansehen: Standorte, Testanrufe, Berichte, Grafana |
+
+Nach 5 falschen Passwörtern ist ein Benutzer 5 Minuten gesperrt. Anmeldungen und jede
+Änderung stehen unter **Protokoll**. Hat kein Admin mehr Zugang:
+`sudo docker compose exec app python -m notrufmon.server.users reset-password BENUTZERNAME`.
 
 1. **Terminierung** (nur bei registrierter Rufnummer): Rufnummer, Domain, Passwort
    eintragen, speichern; oben muss nach einigen Sekunden „registriert“ stehen.
@@ -348,7 +357,8 @@ curl -s https://notruf.example.lu/healthz
    GSM-Port.
 6. **Probe installieren** (siehe [INSTALLATION.md](INSTALLATION.md), Abschnitt Probe).
    Danach erscheint sie beim Standort als „online“ mit Tunnel-Adresse.
-7. **Dashboards:** `https://notruf.example.lu/grafana/` (gleiche Anmeldung).
+7. **Dashboards:** `https://notruf.example.lu/grafana/` (gleiche Anmeldung; Admin ist dort
+   Admin, Bediener und Leser sehen nur).
 
 Solange die Leitstelle die Umleitung nicht eingerichtet hat: bei den Leitungen als
 gewählte Nummer eine normale Testnummer eintragen, die auf den Server zeigt – **nicht 112**.
@@ -421,3 +431,17 @@ Logs eines Dienstes laufend ansehen:
 ```bash
 sudo docker compose logs -f app
 ```
+
+## Anhang: Umstieg auf die Benutzerverwaltung (ab Version 0.11)
+
+Bis 0.10 gab es einen gemeinsamen Login in Caddy (`WEB_USER`, `WEB_PASSWORD_HASH` in `.env`).
+Ab 0.11 verwaltet die App die Benutzer selbst. Beim Update:
+
+1. `git pull` und `sudo docker compose up -d --build` wie bei jedem Update.
+2. Den ersten Admin anlegen:
+   `sudo docker compose exec app python -m notrufmon.server.users create-admin BENUTZERNAME`
+3. Anmelden und die übrigen Benutzer anlegen.
+
+`WEB_USER` und `WEB_PASSWORD_HASH` in `.env` werden nicht mehr gebraucht und können
+gelöscht werden. Zwischen Schritt 1 und 2 kommt niemand in die Weboberfläche – die
+Anmeldeseite zeigt dann den Befehl aus Schritt 2.

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Mein Konto</h1>
+<div class="card"><p><b>{{ user.username }}</b> · {{ ROLE_LABELS[user.role] }}</p>
+<form method="post" action="/admin/account"><h2>Passwort ändern</h2>
+  <label for="old">Bisheriges Passwort</label><input type="password" id="old" name="old" autocomplete="current-password" required>
+  <label for="new">Neues Passwort</label><input type="password" id="new" name="new" autocomplete="new-password" required>
+  <label for="new2">Neues Passwort wiederholen</label><input type="password" id="new2" name="new2" autocomplete="new-password" required>
+  <p class="actions"><button type="submit">Passwort ändern</button><span class="muted">andere Sitzungen dieses Benutzers werden abgemeldet</span></p>
+</form></div>
+{% endblock %}

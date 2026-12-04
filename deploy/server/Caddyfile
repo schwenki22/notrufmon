@@ -1,39 +1,40 @@
 # HTTPS front end with your own certificate (deploy/server/certs/fullchain.pem + privkey.pem).
 # After replacing the files: docker compose up -d --force-recreate caddy
-
-(webauth) {
-	basic_auth {
-		{$WEB_USER} {$WEB_PASSWORD_HASH}
-	}
-}
+#
+# Login and roles are handled by the app (users in the web UI). Grafana gets the logged-in
+# user and its role from the app (forward_auth) - Caddy itself checks no passwords.
 
 {$NOTRUFMON_DOMAIN} {
 	tls /certs/fullchain.pem /certs/privkey.pem
 	encode gzip
 
-	# probes: token protected, no password prompt
+	# probes: token protected
 	handle /api/v1/probe/* {
 		reverse_proxy 127.0.0.1:8080
 	}
 	handle /healthz {
 		reverse_proxy 127.0.0.1:8080
 	}
-	# dashboards: same login as the web UI, the user name goes to Grafana (auth proxy)
+	# dashboards: route keeps this order - first drop identity headers a browser may send,
+	# then ask the app who is logged in (not logged in: off to the login page), then Grafana
 	handle /grafana* {
-		import webauth
-		reverse_proxy 127.0.0.1:3000 {
-			header_up -Authorization
-			header_up X-WEBAUTH-USER {http.auth.user.id}
+		route {
+			request_header -X-WEBAUTH-USER
+			request_header -X-WEBAUTH-ROLE
+			forward_auth 127.0.0.1:8080 {
+				uri /auth/grafana
+				copy_headers X-WEBAUTH-USER X-WEBAUTH-ROLE
+			}
+			reverse_proxy 127.0.0.1:3000 {
+				header_up -Authorization
+			}
 		}
 	}
+	# web UI: login page and role checks in the app
 	handle /admin* {
-		import webauth
-		reverse_proxy 127.0.0.1:8080 {
-			header_up -Authorization
-		}
+		reverse_proxy 127.0.0.1:8080
 	}
 	handle {
-		import webauth
 		redir * /admin/
 	}
 }

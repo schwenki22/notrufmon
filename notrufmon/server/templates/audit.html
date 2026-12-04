@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Protokoll</h1>
+<p class="muted">Anmeldungen und jede Änderung mit Benutzer und Zeit (neueste zuerst, die letzten 300).</p>
+<div class="card scroll"><table><tr><th>Zeit</th><th>Benutzer</th><th>Aktion</th><th>Details</th></tr>
+{% for r in rows %}<tr><td>{{ r.time|lt('%d.%m.%Y %H:%M:%S') }}</td><td>{{ r.username }}</td>
+<td class="{{ 'bad' if 'fehlgeschlagen' in r.action else '' }}">{{ r.action }}</td><td class="muted">{{ r.detail }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">noch keine Einträge</td></tr>{% endfor %}
+</table></div>
+{% endblock %}
