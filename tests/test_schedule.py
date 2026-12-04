@@ -75,8 +75,8 @@ def test_schedule_from_settings_and_plan(store):
     esch = plan["sites"][0]
     assert plan["slot"] == 60 and esch["offset"] == 0 and esch["overlap"]   # 3 lines do not fit in 60 s
     assert [ln["at"] for ln in esch["lines"]] == [0, 48, 96]
-    assert not plan["sites"][1]["overlap"] and plan["networks"]["N0"] == 60  # N0 at 0 s and 60 s
-    assert plan["networks"]["N2"] == 120                                       # only once per interval
+    assert not plan["sites"][1]["overlap"] and plan["networks"]["112 · N0"] == 60  # N0 at 0 s and 60 s
+    assert plan["networks"]["112 · N2"] == 120                                       # only once per interval
 
 
 def test_longest_gap_not_the_average(store):
@@ -84,5 +84,5 @@ def test_longest_gap_not_the_average(store):
     _site(store, "b", lines=2)                                # N0 at 300, N1 at 353
     _site(store, "c", lines=1)                                # N0 at 600
     plan = store.schedule_plan(store.schedule(DEFAULTS))
-    assert plan["networks"]["N0"] == 300                      # 0, 300, 600: even
-    assert plan["networks"]["N1"] == 600                      # 53 and 353: the gap 353 -> 953 is 10 min
+    assert plan["networks"]["112 · N0"] == 300                # 0, 300, 600: even
+    assert plan["networks"]["112 · N1"] == 600                # 53 and 353: the gap 353 -> 953 is 10 min

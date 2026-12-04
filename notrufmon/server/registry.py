@@ -30,9 +30,16 @@ class Registry:
     # probe side ------------------------------------------------------------
     def announce(self, line: dict, test_id: str | None = None) -> dict:
         now = self.clock()
+        want = normalize_number(line["cli"], self.cc)
+        # A probe announces its next test only after the previous call has ended. A call for an
+        # earlier test with the same calling number (e.g. 112, then 113 from the same SIM) can no
+        # longer arrive: close its window, so the next test's call is not taken for it.
+        for t in self.open.values():
+            if t["want"] == want and t["call_in"] is None and not t["call_running"]:
+                t["window_end"] = min(t["window_end"], now)
         t = {"id": test_id or str(uuid.uuid4()), "line_id": line["id"], "expected_cli": line["cli"],
              "site_id": line.get("site_id"), "line": line,
-             "want": normalize_number(line["cli"], self.cc), "announced_at": now,
+             "want": want, "announced_at": now,
              "window_end": now + self.window_s, "deadline": now + self.window_s + self.grace_s,
              "probe": None, "call_in": None, "call_running": False, "result": None}
         self.open[t["id"]] = t

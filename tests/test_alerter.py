@@ -56,8 +56,8 @@ def test_network_outage_needs_several_sites():
              al.Obs("line:3", "Wiltz – POST", True, NOW - dt.timedelta(minutes=20), "", "wiltz", "POST"),
              al.Obs("line:4", "Wiltz – Orange", False, None, "", "wiltz", "Orange")]
     out = al.network_outages(lines, 2)
-    assert set(out) == {"POST"} and out["POST"].since == NOW - dt.timedelta(minutes=30)
-    assert "2 Standorten: Esch, Wiltz" in out["POST"].detail
+    assert set(out) == {("112", "POST")} and out[("112", "POST")].since == NOW - dt.timedelta(minutes=30)
+    assert "2 Standorten: Esch, Wiltz" in out[("112", "POST")].detail and out[("112", "POST")].key == "network:POST"
     assert al.network_outages(lines, 3) == {}
 
 
@@ -436,3 +436,59 @@ def test_single_probe_twice_stays_a_line_alarm(eng):
     _test(eng, "esch", "POST", "not_delivered", 1)
     a.step()
     assert _keys(eng) == {"line:%d" % eng["lines"][("esch", "POST")]}
+
+
+
+# ----------------------------------------------------------------------------- several emergency numbers
+def test_keys_and_titles_per_number():
+    assert al.svc_key("network", "112", "POST") == "network:POST"            # unchanged for 112
+    assert al.svc_key("network", "113", "POST") == "network:113:POST"
+    assert al.svc_key("all", "112") == "all112" and al.svc_key("net", "113", "POST") == "net113:POST"
+    assert al.svc_title("113") == "Polizei 113" and al.svc_title("113", "POST") == "Netz POST · 113"
+    assert al.svc_title("112", "POST") == "Netz POST" and al.svc_title("test") == "Testziel"
+
+
+def _line113(eng, sid, net):
+    eng["lines"][(sid, net + "-113")] = eng["store"].add_line(sid, {
+        "label": f"{net} 113", "kind": "mobile", "network": net, "cli": "+352621000001", "target": "113",
+        "sip_domain": "gw", "username": "u"})
+
+
+def _test113(eng, sid, net, result, minutes_ago):
+    import uuid as _uuid
+    eng["db"].execute(
+        "INSERT INTO tests (id, time, site_id, line_id, line_label, network, result, available, counted, service) "
+        "VALUES (%s, now() - make_interval(mins => %s), %s, %s, %s, %s, %s, %s, true, '113')",
+        (str(_uuid.uuid4()), minutes_ago, sid, eng["lines"][(sid, net + "-113")], f"{net} 113", net, result,
+         result == "ok"))
+
+
+def test_113_counted_separately_from_112(eng):
+    a, sent = eng["a"], eng["sent"]
+    for sid in ("esch", "wiltz"):
+        _line113(eng, sid, "POST")
+        _test113(eng, sid, "POST", "ok", 20)
+    a.step()
+    _test(eng, "esch", "POST", "ok", 5)                                # 112 fine in between
+    _test113(eng, "esch", "POST", "not_delivered", 6)                  # 113 fails at two sites
+    _test113(eng, "wiltz", "POST", "not_delivered", 1)
+    a.step()
+    assert len(sent) == 1 and sent[0][1].startswith("[Notruf 112] STÖRUNG: Netz POST · 113: 113 nicht erreichbar")
+    assert _keys(eng) == {"net113:POST"}                                 # the 112 is not affected
+    _test(eng, "wiltz", "POST", "not_delivered", 0)                    # one 112 failure: no 112 alarm
+    a.step()
+    assert len(sent) == 1
+
+
+def test_lab_number_is_a_test_target(eng):
+    a, sent, store = eng["a"], eng["sent"], eng["store"]
+    for sid in ("esch", "wiltz"):
+        store.update_line(eng["lines"][(sid, "POST")], {"target": "20629992"})
+    import uuid as _uuid
+    for sid, m in (("esch", 6), ("wiltz", 1)):
+        eng["db"].execute(
+            "INSERT INTO tests (id, time, site_id, line_id, line_label, network, result, available, counted, service) "
+            "VALUES (%s, now() - make_interval(mins => %s), %s, %s, 'POST Mobil', 'POST', 'not_delivered', false, "
+            "true, 'test')", (str(_uuid.uuid4()), m, sid, eng["lines"][(sid, "POST")]))
+    a.step()
+    assert len(sent) == 1 and "Netz POST · Test: Testziel nicht erreichbar" in sent[0][1]

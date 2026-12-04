@@ -388,7 +388,7 @@ async def maintenance_delete(request: Request, wid: int):
 
 
 # ----------------------------------------------------------------------------- reports
-def _report_args(first: str, last: str, preset: str, site: str, network: str):
+def _report_args(first: str, last: str, preset: str, site: str, network: str, service: str = ""):
     from . import reports
     tz = local_tz()
     today = dt.datetime.now(tz).date()
@@ -404,7 +404,10 @@ def _report_args(first: str, last: str, preset: str, site: str, network: str):
         p = reports.Period.days(today - dt.timedelta(days=6), today, tz)
     else:                                          # default: the last full month
         p = reports.Period.month(*reports.previous_month(dt.datetime.now(tz)), tz)
-    return p, (site or None), (network or None)
+    from .reports import SERVICE_CHOICES
+    if service and service not in SERVICE_CHOICES:
+        raise HTTPException(400, "unbekannte Notrufnummer")
+    return p, (site or None), (network or None), (service or None)
 
 
 def _fail_tests() -> int:
@@ -417,29 +420,33 @@ def _fail_tests() -> int:
 
 @router.get("/reports", response_class=HTMLResponse)
 async def reports_page(first: str = "", last: str = "", preset: str = "", site: str = "",
-                       network: str = "") -> HTMLResponse:
+                       network: str = "", service: str = "") -> HTMLResponse:
     from . import reports
-    p, site_v, net_v = _report_args(first, last, preset, site, network)
+    from .results import service_short
+    p, site_v, net_v, svc_v = _report_args(first, last, preset, site, network, service)
 
     def load():
         s = _app().store()
-        return reports.build(_app().db(), p, site_v, net_v, _fail_tests()), s.sites(), s.networks()
+        return reports.build(_app().db(), p, site_v, net_v, _fail_tests(), service=svc_v), s.sites(), s.networks()
     rep, sites, networks = await run_in_threadpool(load)
     q = urlencode({"first": p.start.date().isoformat(),
                    "last": (p.end - dt.timedelta(seconds=1)).astimezone(local_tz()).date().isoformat(),
-                   "site": site_v or "", "network": net_v or ""})
+                   "site": site_v or "", "network": net_v or "", "service": svc_v or ""})
     return _render("report.html", rep=rep, sites=sites, networks=networks, q=q, sel_site=site_v or "",
-                   sel_net=net_v or "", fmt_pct=reports._fmt_pct, dur=reports.duration_text,
+                   sel_net=net_v or "", sel_svc=svc_v or "", services=reports.SERVICE_CHOICES,
+                   svc=service_short, title=reports.service_label(svc_v), fmt_pct=reports._fmt_pct,
+                   dur=reports.duration_text,
                    fail_classes=reports.FAIL_CLASSES, last_day=(p.end - dt.timedelta(seconds=1)).date())
 
 
 @router.get("/reports/pdf")
-async def reports_pdf(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+async def reports_pdf(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = "",
+                      service: str = ""):
     from . import reports
-    p, site_v, net_v = _report_args(first, last, preset, site, network)
+    p, site_v, net_v, svc_v = _report_args(first, last, preset, site, network, service)
 
     def make():
-        rep = reports.build(_app().db(), p, site_v, net_v, _fail_tests())
+        rep = reports.build(_app().db(), p, site_v, net_v, _fail_tests(), service=svc_v)
         name = (_app().store().site(site_v) or {}).get("name") if site_v else None
         return reports.render_pdf(rep, local_tz(), name), reports.filename(rep, "pdf")
     pdf, fname = await run_in_threadpool(make)
@@ -448,11 +455,13 @@ async def reports_pdf(first: str = "", last: str = "", preset: str = "", site: s
 
 
 @router.get("/reports/csv")
-async def reports_csv(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = ""):
+async def reports_csv(first: str = "", last: str = "", preset: str = "", site: str = "", network: str = "",
+                      service: str = ""):
     from . import reports
-    p, site_v, net_v = _report_args(first, last, preset, site, network)
-    text = await run_in_threadpool(reports.tests_csv, _app().db(), p, local_tz(), site_v, net_v)
-    fname = reports.filename({"period": p, "site": site_v, "network": net_v}, "csv").replace("verfuegbarkeit",
+    p, site_v, net_v, svc_v = _report_args(first, last, preset, site, network, service)
+    text = await run_in_threadpool(reports.tests_csv, _app().db(), p, local_tz(), site_v, net_v, svc_v)
+    fname = reports.filename({"period": p, "site": site_v, "network": net_v, "service": svc_v},
+                             "csv").replace("verfuegbarkeit",
                                                                                               "testanrufe")
     return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})

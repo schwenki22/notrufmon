@@ -164,3 +164,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
   detail    text NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS audit_log_time ON audit_log (time DESC);
+
+-- 0.13: emergency number of each test (112, 113 or 'test' for any other number, e.g. a lab number);
+-- stored with the test so that later changes of the line do not rewrite history
+ALTER TABLE tests ADD COLUMN IF NOT EXISTS service text;
+UPDATE tests t SET service = CASE regexp_replace(l.target, '\D', '', 'g') WHEN '112' THEN '112' WHEN '113' THEN '113'
+                                  ELSE 'test' END
+  FROM lines l WHERE t.service IS NULL AND l.id = t.line_id;
+UPDATE tests SET service = 'test' WHERE service IS NULL;
+CREATE INDEX IF NOT EXISTS tests_service_time ON tests (service, time DESC);
+ALTER TABLE tests ALTER COLUMN service SET DEFAULT '112';     -- after the backfill above

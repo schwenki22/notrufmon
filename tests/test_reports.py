@@ -121,8 +121,8 @@ def test_csv_and_pdf(db):
     p = reports.Period.month(2026, 11, LUX)
     text = reports.tests_csv(db, p, LUX)
     rows = text.lstrip("﻿").splitlines()
-    assert rows[0].startswith("Zeit;Standort;Leitung;Netz") and len(rows) == 5
-    assert rows[1].startswith("2026-11-10 00:00:00;Esch;POST Mobil;POST;Mobilfunk") and ";2500;" in rows[1]
+    assert rows[0].startswith("Zeit;Standort;Leitung;Notrufnummer;Netz") and len(rows) == 5
+    assert rows[1].startswith("2026-11-10 00:00:00;Esch;POST Mobil;112;POST;Mobilfunk") and ";2500;" in rows[1]
     assert "Nicht zugestellt;503 Service Unavailable;nein;ja;nein" in rows[2]
     rep = reports.build(db, p, fail_tests=2)
     pdf = reports.render_pdf(rep, LUX)
@@ -151,3 +151,29 @@ def test_monthly_report_mail(db):
     # January: December had no tests -> nothing sent, month marked
     assert a.monthly_report(dt.datetime(2027, 1, 1, 1, tzinfo=LUX), al.load_settings(store)) is None
     assert len(sent) == 1 and store.get_setting("report_sent_month") == "2026-12"
+
+
+
+def test_emergency_numbers_separated_and_filtered(db):
+    _add(db, "esch", "POST", ["ok", "ok", "ok", "ok"])                       # 112 (default)
+    _add(db, "wiltz", "POST", ["ok", "nd", "nd", "ok"])
+    db.execute("UPDATE tests SET service = '113' WHERE site_id = 'wiltz'")   # these were 113 tests
+    _add(db, "esch", "Orange", ["nd", "nd", "nd"])
+    db.execute("UPDATE tests SET service = 'test' WHERE network = 'Orange'") # a lab number
+    p = reports.Period.month(2026, 11, LUX)
+    rep = reports.build(db, p, fail_tests=2)
+    rows = {(r["service"], r["network"]): r for r in rep["by_network"]}
+    assert set(rows) == {("112", "POST"), ("113", "POST")}                    # no test targets by default
+    assert rows[("112", "POST")]["pct"] == 100.0 and rows[("113", "POST")]["pct"] == 50.0
+    assert rows[("113", "POST")]["outages"] == 1 and rows[("112", "POST")]["outages"] == 0
+    assert [o["service"] for o in rep["outages"]] == ["113"]
+    assert rep["total"]["counted"] == 8
+    only113 = reports.build(db, p, service="113")
+    assert [(r["service"], r["network"]) for r in only113["by_network"]] == [("113", "POST")]
+    lab = reports.build(db, p, service="test")
+    assert [(r["service"], r["network"]) for r in lab["by_network"]] == [("test", "Orange")]
+    assert len(reports.build(db, p, service="all")["by_network"]) == 3
+    assert reports.filename(only113, "pdf") == "notruf112-verfuegbarkeit-2026-11-113.pdf"
+    assert reports.render_pdf(only113, LUX).startswith(b"%PDF")
+    text = reports.tests_csv(db, p, LUX, service="test")
+    assert ";Test;Orange;" in text and ";112;" not in text

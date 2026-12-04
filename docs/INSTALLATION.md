@@ -66,6 +66,19 @@ Wartungsfenster. Firewall: ausgehend TCP 587, 465 oder 25 zum Mailserver.
   alarmiert; besteht die Störung danach fort, kommt der Alarm sofort.
 - Ohne Mailserver erscheinen die Störungen nur in der Weboberfläche und im Lagebild.
 
+## Mehrere Notrufnummern (112, 113)
+
+Jede Leitung wählt eine Nummer („Gewählte Nummer“). **112** und **113** werden als
+Notrufnummern ausgewertet, jede andere Nummer (z. B. eine Labornummer) gilt als
+**Testziel**. Für 112 und 113 an einem Standort je eine Leitung anlegen (gleiches SIP-Konto
+bzw. gleiche SIM, andere gewählte Nummer); die Probe prüft sie nacheinander.
+
+- Alarme zählen je Notrufnummer und nennen sie („Netz POST · 113: 113 nicht erreichbar“).
+- Berichte zeigen standardmäßig 112 und 113 getrennt; Testziele nur, wenn im Filter gewählt.
+- Lagebild und Verlauf in Grafana haben einen Filter „Notrufnummer“.
+- Die 113 landet bei der Polizei, nicht beim CGDIS: Die Umleitung der Testnummern auf das
+  Prüfsystem muss dort eigens eingerichtet werden.
+
 ## Verfügbarkeitsberichte
 
 Weboberfläche → **Berichte**: Zeitraum frei wählbar (Vorgaben: letzter Monat, dieser

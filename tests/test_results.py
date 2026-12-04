@@ -64,3 +64,21 @@ def test_call_arrived_but_probe_report_missing():
     assert classify(CLI, None, call, False) is None
     r = classify(CLI, None, call, True)
     assert r["result"] == "ok" and "fehlt" in r["reason"]
+
+
+def test_next_test_of_same_number_closes_the_window():
+    """112 then 113 from the same SIM: the 112 call never arrives, the 113 call must not be taken
+    for the 112 test (it would hide the 112 outage)."""
+    from notrufmon.server.registry import Registry
+    now = [1000.0]
+    reg = Registry(window_s=90, grace_s=5, clock=lambda: now[0])
+    line = {"id": 1, "cli": "+35220626375"}
+    t112 = reg.announce(line)
+    now[0] += 50                                           # 112 call did not come; probe goes on
+    t113 = reg.announce({"id": 2, "cli": "+35220626375"})
+    now[0] += 5
+    hit = reg.call_started({"cli": ["sip:+35220626375@x"], "started_at": now[0]})
+    assert hit["id"] == t113["id"] and t112["window_end"] == 1050.0
+    # a different number keeps its window
+    other = reg.announce({"id": 3, "cli": "+35299999999"})
+    assert other["window_end"] == now[0] + 90 and t113["window_end"] == 1140.0   # untouched: its call is running

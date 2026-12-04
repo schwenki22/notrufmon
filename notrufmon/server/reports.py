@@ -17,7 +17,7 @@ import datetime as dt
 import io
 
 from .db import Database
-from .results import CLASSES
+from .results import CLASSES, service_short
 
 UTC = dt.timezone.utc
 FAIL_CLASSES = [k for k in CLASSES if k not in ("ok", "probe_error")]
@@ -78,8 +78,25 @@ def duration_text(seconds: float | None) -> str:
     return f"{h} h {m:02d} min" if h < 48 else f"{h // 24} d {h % 24} h"
 
 
-def _filters(site: str | None, network: str | None) -> tuple[str, list]:
+SVC = "coalesce(t.service, '112')"
+SERVICE_CHOICES = {"": "112 und 113", "112": "Notruf 112", "113": "Polizei 113", "test": "Testziele",
+                   "all": "alle (auch Testziele)"}
+
+
+def service_label(service: str | None) -> str:
+    return {None: "Notruf 112 / 113", "": "Notruf 112 / 113", "112": "Notruf 112", "113": "Polizei 113",
+            "test": "Testziele", "all": "Notruf und Testziele"}.get(service, service or "")
+
+
+def _filters(site: str | None, network: str | None, service: str | None = None) -> tuple[str, list]:
+    """service None: the emergency numbers 112 and 113 (test targets are not part of a report);
+    'all': everything; otherwise that number ('112', '113', 'test')."""
     sql, args = "", []
+    if not service:
+        sql += f" AND {SVC} IN ('112', '113')"
+    elif service != "all":
+        sql += f" AND {SVC} = %s"
+        args.append(service)
     if site:
         sql += " AND t.site_id = %s"
         args.append(site)
@@ -108,32 +125,33 @@ def _finish(row: dict) -> dict:
 
 
 def build(db: Database, period: Period, site: str | None = None, network: str | None = None,
-          fail_tests: int = 2, now: dt.datetime | None = None) -> dict:
+          fail_tests: int = 2, now: dt.datetime | None = None, service: str | None = None) -> dict:
     now = now or dt.datetime.now(UTC)
-    f_sql, f_args = _filters(site, network)
+    f_sql, f_args = _filters(site, network, service)
     base = [period.start, period.end, *f_args]
     where = f"t.time >= %s AND t.time < %s{f_sql}"
 
     total = _finish(db.query(f"SELECT {_agg_cols()} FROM tests t WHERE {where}", base)[0])
     by_network = [_finish(r) for r in db.query(
-        f"SELECT t.network, {_agg_cols()} FROM tests t WHERE {where} GROUP BY t.network ORDER BY t.network", base)]
+        f"SELECT {SVC} AS service, t.network, {_agg_cols()} FROM tests t WHERE {where} "
+        f"GROUP BY 1, t.network ORDER BY 1, t.network", base)]
     by_site = [_finish(r) for r in db.query(
-        f"SELECT t.site_id, coalesce(s.name, t.site_id) AS site_name, t.network, {_agg_cols()} "
+        f"SELECT t.site_id, coalesce(s.name, t.site_id) AS site_name, {SVC} AS service, t.network, {_agg_cols()} "
         f"FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE {where} "
-        f"GROUP BY t.site_id, s.name, t.network ORDER BY 2, t.network", base)]
+        f"GROUP BY t.site_id, s.name, 3, t.network ORDER BY 2, 3, t.network", base)]
 
     # outages: gaps-and-islands over the counted tests of each line
     runs = db.query(f"""
         WITH x AS (
           SELECT t.line_id, t.time, t.available, t.result, t.reason, t.site_id, t.network, t.line_label,
-                 {IN_MAINT} AS maint,
+                 {SVC} AS service, {IN_MAINT} AS maint,
                  sum(CASE WHEN t.available THEN 1 ELSE 0 END) OVER (PARTITION BY t.line_id ORDER BY t.time) AS grp
           FROM tests t WHERE t.counted AND {where}),
         f AS (
           SELECT line_id, grp, min(time) AS start_at, count(*) AS n, bool_and(maint) AS all_maint,
                  bool_or(maint) AS any_maint, mode() WITHIN GROUP (ORDER BY result) AS result,
                  (array_agg(reason ORDER BY time DESC))[1] AS reason, max(site_id) AS site_id,
-                 max(network) AS network, max(line_label) AS line_label
+                 max(network) AS network, max(line_label) AS line_label, max(service) AS service
           FROM x WHERE NOT available GROUP BY line_id, grp),
         o AS (SELECT line_id, grp, min(time) AS ok_at FROM x WHERE available GROUP BY line_id, grp)
         SELECT f.*, o.ok_at AS end_at, coalesce(s.name, f.site_id) AS site_name
@@ -143,7 +161,8 @@ def build(db: Database, period: Period, site: str | None = None, network: str | 
     outages, singles = [], {}
     for r in runs:
         if r["n"] < fail_tests:
-            singles[r["network"]] = singles.get(r["network"], 0) + r["n"]
+            k = (r["service"], r["network"])
+            singles[k] = singles.get(k, 0) + r["n"]
             continue
         end = r["end_at"]
         r = dict(r, ongoing=end is None, cause=CLASSES.get(r["result"], r["result"]),
@@ -153,12 +172,15 @@ def build(db: Database, period: Period, site: str | None = None, network: str | 
     outage_total = {}
     for o in outages:
         if o["maint"] != "ja":
-            outage_total[o["network"]] = outage_total.get(o["network"], 0) + o["duration_s"]
+            k = (o["service"], o["network"])
+            outage_total[k] = outage_total.get(k, 0) + o["duration_s"]
     for r in by_network:
-        r["singles"] = singles.get(r["network"], 0)
-        r["outages"] = sum(1 for o in outages if o["network"] == r["network"])
-        r["outages_maint"] = sum(1 for o in outages if o["network"] == r["network"] and o["maint"] == "ja")
-        r["outage_s"] = outage_total.get(r["network"])
+        k = (r["service"], r["network"])
+        mine = [o for o in outages if (o["service"], o["network"]) == k]
+        r["singles"] = singles.get(k, 0)
+        r["outages"] = len(mine)
+        r["outages_maint"] = sum(1 for o in mine if o["maint"] == "ja")
+        r["outage_s"] = outage_total.get(k)
 
     m_args, m_sql = [period.end, period.start], ""
     if site:
@@ -182,28 +204,31 @@ def build(db: Database, period: Period, site: str | None = None, network: str | 
                       "AND kind IN ('alarm', 'ok')" + a_sql + " ORDER BY time LIMIT 500", a_args)
 
     technical = db.query(
-        f"SELECT coalesce(s.name, t.site_id) AS site_name, t.line_label, t.network, count(*) AS n, "
-        f"(array_agg(t.reason ORDER BY t.time DESC))[1] AS reason FROM tests t "
+        f"SELECT coalesce(s.name, t.site_id) AS site_name, t.line_label, {SVC} AS service, t.network, "
+        f"count(*) AS n, (array_agg(t.reason ORDER BY t.time DESC))[1] AS reason FROM tests t "
         f"LEFT JOIN sites s ON s.id = t.site_id WHERE {where} AND t.result = 'probe_error' "
-        f"GROUP BY 1, 2, 3 ORDER BY n DESC", base)
+        f"GROUP BY 1, 2, 3, 4 ORDER BY n DESC", base)
 
-    return {"period": period, "site": site, "network": network, "generated": now, "fail_tests": fail_tests,
+    return {"period": period, "site": site, "network": network, "service": service or None, "generated": now,
+            "fail_tests": fail_tests,
             "total": total, "by_network": by_network, "by_site": by_site,
             "outages": outages[:MAX_OUTAGES], "outages_cut": len(outages) > MAX_OUTAGES,
             "windows": windows, "alarms": alarms, "technical": technical}
 
 
 # ----------------------------------------------------------------------------- CSV
-CSV_COLUMNS = ["Zeit", "Standort", "Leitung", "Netz", "Art", "Testrufnummer", "Ergebnis", "Grund", "verfügbar",
+CSV_COLUMNS = ["Zeit", "Standort", "Leitung", "Notrufnummer", "Netz", "Art", "Testrufnummer", "Ergebnis", "Grund", "verfügbar",
                "gezählt", "in Wartung", "SIP-Code", "Aufbauzeit ms", "übermittelte Rufnummer", "Ton zur Leitstelle",
                "Ton zurück", "Funknetz", "Signal dBm"]
 
 
-def tests_csv(db: Database, period: Period, tz, site: str | None = None, network: str | None = None) -> str:
+def tests_csv(db: Database, period: Period, tz, site: str | None = None, network: str | None = None,
+              service: str | None = None) -> str:
     """All tests of the period, one row each. Semicolon + UTF-8 BOM: opens directly in Excel (de)."""
-    f_sql, f_args = _filters(site, network)
+    f_sql, f_args = _filters(site, network, service)
     rows = db.query(
-        f"SELECT t.time, coalesce(s.name, t.site_id) AS site, t.line_label, t.network, t.kind, t.expected_cli, "
+        f"SELECT t.time, coalesce(s.name, t.site_id) AS site, t.line_label, {SVC} AS service, t.network, t.kind, "
+        f"t.expected_cli, "
         f"t.result, t.reason, t.available, t.counted, {IN_MAINT} AS maint, t.sip_code, t.setup_ms, "
         f"t.delivered_cli, t.audio_up, t.audio_down, t.gsm_network, t.gsm_signal_dbm "
         f"FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE t.time >= %s AND t.time < %s{f_sql} "
@@ -214,7 +239,8 @@ def tests_csv(db: Database, period: Period, tz, site: str | None = None, network
     w = csv.writer(out, delimiter=";", lineterminator="\r\n")
     w.writerow(CSV_COLUMNS)
     for r in rows:
-        w.writerow([r["time"].astimezone(tz).strftime("%Y-%m-%d %H:%M:%S"), r["site"], r["line_label"], r["network"],
+        w.writerow([r["time"].astimezone(tz).strftime("%Y-%m-%d %H:%M:%S"), r["site"], r["line_label"],
+                    service_short(r["service"]), r["network"],
                     {"mobile": "Mobilfunk", "voip": "VoIP"}.get(r["kind"], r["kind"] or ""), r["expected_cli"],
                     CLASSES.get(r["result"], r["result"]), r["reason"] or "", yn[r["available"]], yn[r["counted"]],
                     yn[r["maint"]], r["sip_code"] or "", round(r["setup_ms"]) if r["setup_ms"] is not None else "",
@@ -275,12 +301,14 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
         t.setStyle(TableStyle(style))
         return t
 
-    story = [Paragraph("Verfügbarkeitsbericht Notruf 112", h1)]
+    story = [Paragraph(f"Verfügbarkeitsbericht {service_label(rep.get('service'))}", h1)]
     scope = []
     if rep["site"]:
         scope.append(f"Standort {title_site or rep['site']}")
     if rep["network"]:
         scope.append(f"Netz {rep['network']}")
+    if rep.get("service"):
+        scope.append(SERVICE_CHOICES.get(rep["service"], rep["service"]))
     story.append(Paragraph(f"<b>Zeitraum:</b> {rep['period'].label} &nbsp; &nbsp; <b>Umfang:</b> "
                            f"{', '.join(scope) or 'alle Standorte und Netze'} &nbsp; &nbsp; "
                            f"<b>Erstellt:</b> {lt(rep['generated'])}", body))
@@ -293,35 +321,38 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
         f"Prüfsystem ankamen. Störungen der Messtechnik („Probe gestört“, {tot['probe_error']} Tests) zählen "
         f"nicht. Ausfall = mindestens {rep['fail_tests']} Testanrufe einer Leitung in Folge nicht OK.", body))
 
-    story.append(Paragraph("Verfügbarkeit je Netz", h2))
-    hdr = ["Netz", "Tests", "gezählt", "OK", "Verfügbarkeit", "ohne Wartung", "Ausfälle", "Ausfallzeit*",
+    story.append(Paragraph("Verfügbarkeit je Notrufnummer und Netz", h2))
+    hdr = ["Nummer", "Netz", "Tests", "gezählt", "OK", "Verfügbarkeit", "ohne Wartung", "Ausfälle", "Ausfallzeit*",
            "Einzelausf.", "Aufbau ms"]
-    data = [hdr] + [[r["network"] or "–", r["n"], r["counted"], r["ok"], _fmt_pct(r["pct"]), _fmt_pct(r["pct_nm"]),
-                     outages_text(r), duration_text(r["outage_s"]) if r["outage_s"] else "–", r["singles"],
+    data = [hdr] + [[service_short(r["service"]), r["network"] or "–", r["n"], r["counted"], r["ok"],
+                     _fmt_pct(r["pct"]), _fmt_pct(r["pct_nm"]), outages_text(r),
+                     duration_text(r["outage_s"]) if r["outage_s"] else "–", r["singles"],
                      r["setup_ms"] if r["setup_ms"] is not None else "–"] for r in rep["by_network"]]
-    story.append(table(data, [34, 20, 20, 20, 26, 26, 30, 28, 22, 22], num_cols=range(1, 10),
-                       pct_cols=[(4, [r["pct"] for r in rep["by_network"]]),
-                                 (5, [r["pct_nm"] for r in rep["by_network"]])]))
+    story.append(table(data, [16, 30, 18, 18, 18, 26, 26, 30, 26, 20, 20], num_cols=range(2, 11),
+                       pct_cols=[(5, [r["pct"] for r in rep["by_network"]]),
+                                 (6, [r["pct_nm"] for r in rep["by_network"]])]))
     story.append(Paragraph("* Summe der Ausfälle außerhalb von Wartungsfenstern, vom ersten fehlgeschlagenen bis "
                            "zum nächsten erfolgreichen Testanruf.", small))
 
-    story.append(Paragraph("Verfügbarkeit je Standort und Netz", h2))
+    story.append(Paragraph("Verfügbarkeit je Standort, Notrufnummer und Netz", h2))
     cls_cols = [k for k in FAIL_CLASSES]
-    hdr = ["Standort", "Netz", "gezählt", "OK", "Verfügbarkeit", "ohne Wartung"] + [CLASSES[k] for k in cls_cols] \
-        + ["Probe gestört"]
-    data = [hdr] + [[r["site_name"], r["network"] or "–", r["counted"], r["ok"], _fmt_pct(r["pct"]),
-                     _fmt_pct(r["pct_nm"])] + [r[k] for k in cls_cols] + [r["probe_error"]] for r in rep["by_site"]]
-    story.append(table(data, [40, 24, 18, 18, 24, 24] + [22] * len(cls_cols) + [20],
-                       num_cols=range(2, 7 + len(cls_cols)),
-                       pct_cols=[(4, [r["pct"] for r in rep["by_site"]]), (5, [r["pct_nm"] for r in rep["by_site"]])]))
+    hdr = ["Standort", "Nummer", "Netz", "gezählt", "OK", "Verfügbarkeit", "ohne Wartung"] + \
+        [CLASSES[k] for k in cls_cols] + ["Probe gestört"]
+    data = [hdr] + [[r["site_name"], service_short(r["service"]), r["network"] or "–", r["counted"], r["ok"],
+                     _fmt_pct(r["pct"]), _fmt_pct(r["pct_nm"])] + [r[k] for k in cls_cols] + [r["probe_error"]]
+                    for r in rep["by_site"]]
+    story.append(table(data, [36, 16, 22, 17, 17, 23, 23] + [21] * len(cls_cols) + [19],
+                       num_cols=range(3, 8 + len(cls_cols)),
+                       pct_cols=[(5, [r["pct"] for r in rep["by_site"]]), (6, [r["pct_nm"] for r in rep["by_site"]])]))
 
     story.append(Paragraph(f"Ausfälle ({len(rep['outages'])})", h2))
     if rep["outages"]:
-        data = [["Beginn", "Ende", "Dauer", "Standort", "Leitung", "Netz", "Tests", "Ursache", "Wartung"]] + [
+        data = [["Beginn", "Ende", "Dauer", "Standort", "Leitung", "Nummer", "Netz", "Tests", "Ursache",
+                 "Wartung"]] + [
             [lt(o["start_at"]), "dauert an" if o["ongoing"] else lt(o["end_at"]), duration_text(o["duration_s"]),
-             o["site_name"], o["line_label"] or "", o["network"] or "", o["n"],
+             o["site_name"], o["line_label"] or "", service_short(o["service"]), o["network"] or "", o["n"],
              o["cause"] + (f": {o['reason']}" if o["reason"] else ""), o["maint"]] for o in rep["outages"]]
-        story.append(table(data, [28, 28, 20, 32, 28, 20, 12, 82, 16], wrap_cols=(3, 4, 7), num_cols=(2, 6)))
+        story.append(table(data, [27, 27, 19, 30, 26, 15, 19, 11, 76, 16], wrap_cols=(3, 4, 8), num_cols=(2, 7)))
         if rep["outages_cut"]:
             story.append(Paragraph(f"Nur die ersten {MAX_OUTAGES} Ausfälle; alle Einzelheiten im CSV-Export.", small))
     else:
@@ -359,13 +390,13 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
         canvas.setStrokeColor(line)
         canvas.setLineWidth(0.8)
         canvas.line(12 * mm, 10 * mm, landscape(A4)[0] - 12 * mm, 10 * mm)
-        canvas.drawString(12 * mm, 7 * mm, f"© artelis s.a. · Luxembourg – Verfügbarkeitsbericht Notruf 112 – "
+        canvas.drawString(12 * mm, 7 * mm, f"© artelis s.a. · Luxembourg – Verfügbarkeitsbericht {service_label(rep.get('service'))} – "
                                            f"{rep['period'].label}")
         canvas.drawRightString(landscape(A4)[0] - 12 * mm, 7 * mm, f"Seite {doc.page}")
         canvas.restoreState()
 
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
-                            topMargin=12 * mm, bottomMargin=14 * mm, title="Verfügbarkeitsbericht Notruf 112",
+                            topMargin=12 * mm, bottomMargin=14 * mm, title=f"Verfügbarkeitsbericht {service_label(rep.get('service'))}",
                             author="artelis s.a. · Luxembourg", subject=rep["period"].label)
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
@@ -376,6 +407,6 @@ def filename(rep: dict, ext: str) -> str:
     last = (p.end - dt.timedelta(seconds=1)).date()
     span = f"{p.start.date():%Y-%m}" if p.start.day == 1 and (p.end.day == 1) and \
         (p.end.date() - p.start.date()).days in (28, 29, 30, 31) else f"{p.start.date():%Y%m%d}-{last:%Y%m%d}"
-    extra = "".join(f"-{x}" for x in (rep.get("site"), rep.get("network")) if x)
+    extra = "".join(f"-{x}" for x in (rep.get("site"), rep.get("network"), rep.get("service")) if x)
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in extra)
     return f"notruf112-verfuegbarkeit-{span}{safe}.{ext}"

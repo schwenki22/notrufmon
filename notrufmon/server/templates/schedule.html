@@ -28,7 +28,7 @@ Das Intervall mit der Leitstelle und den Netzbetreibern abstimmen.</p>
 <td>{% if r.overlap %}<span class="warn">länger als der Abstand zum nächsten Standort – Anrufe überschneiden sich</span>{% endif %}</td></tr>{% endfor %}
 </table>
 <h3>Wie oft jedes Netz geprüft wird</h3>
-<table><tr><th>Netz</th><th>längste Zeit ohne Test des Netzes</th><th>jede Leitung alle</th></tr>
+<table><tr><th>Notrufnummer · Netz</th><th>längste Zeit ohne Test</th><th>jede Leitung alle</th></tr>
 {% for n, every in plan.networks.items() %}<tr><td>{{ n }}</td><td>{{ mmss(every) }} min</td><td>{{ mmss(plan.interval) }} min</td></tr>{% endfor %}
 </table>
 <p class="muted">Ein landesweiter Ausfall eines Netzes fällt spätestens nach der mittleren Zeit auf; die Alarmierung meldet ihn nach den eingestellten Tests in Folge.

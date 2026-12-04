@@ -277,7 +277,7 @@ async def probe_announce(request: Request, authorization: str | None = Header(de
     if line is None or line["site_id"] != site["id"] or not line["enabled"] or not site["enabled"]:
         raise HTTPException(404, "line not found or disabled")
     t = registry().announce({"id": line["id"], "cli": line["cli"], "site_id": site["id"], "label": line["label"],
-                             "kind": line["kind"], "network": line["network"]})
+                             "kind": line["kind"], "network": line["network"], "target": line["target"]})
     return {"test_id": t["id"], "window_s": registry().window_s}
 
 

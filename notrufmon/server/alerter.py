@@ -44,6 +44,7 @@ import argparse
 import dataclasses
 import datetime as dt
 import json
+import re
 import logging
 import os
 import signal
@@ -55,7 +56,7 @@ from email.utils import formatdate, make_msgid
 
 from .config import Config
 from .db import Database
-from .results import CLASSES, TERMREG_REASON
+from .results import CLASSES, TERMREG_REASON, service_of, service_short
 from .store import Store
 
 log = logging.getLogger("notrufmon.alerter")
@@ -200,6 +201,22 @@ class Obs:
     site_id: str | None = None
     network: str | None = None
     technical: bool = False
+    service: str | None = None   # 112 | 113 | test
+
+
+def svc_key(prefix: str, svc: str, net: str | None = None) -> str:
+    """Alert keys per emergency number. 112 keeps the keys of earlier versions, so an update
+    sends no false 'ended' messages: network:POST, avail:POST, net112:POST, all112;
+    others: network:113:POST, avail:113:POST, net113:POST, all113."""
+    if prefix in ("all", "net"):
+        return f"{prefix}{svc}" if net is None else f"{prefix}{svc}:{net}"
+    return f"{prefix}:{net}" if svc == "112" else f"{prefix}:{svc}:{net}"
+
+
+def svc_title(svc: str, net: str | None = None) -> str:
+    if net is None:
+        return {"112": "Notruf 112", "113": "Polizei 113"}.get(svc, "Testziel")
+    return f"Netz {net}" if svc == "112" else f"Netz {net} · {service_short(svc)}"
 
 
 def _label(result: str) -> str:
@@ -269,8 +286,8 @@ def termination_down(state: dict | None, now: dt.datetime, minutes: float = TERM
                          f"Testanrufe können nicht ankommen, sie zählen als „Probe gestört“")
 
 
-def unreachable(tests: list[dict], n: int, min_sites: int = 2,
-                min_networks: int = 1) -> tuple[bool, dt.datetime | None, str]:
+def unreachable(tests: list[dict], n: int, min_sites: int = 2, min_networks: int = 1,
+                what: str = "112") -> tuple[bool, dt.datetime | None, str]:
     """tests newest first (any lines, with site_name / network). Active if the newest n counted
     tests all failed and the failures come from at least min_sites different sites - the 112 is
     then not reachable from several places. "Probe gestört" is skipped like in line_down; an OK
@@ -294,24 +311,25 @@ def unreachable(tests: list[dict], n: int, min_sites: int = 2,
     why = _label(last.get("result", "")) + (f" ({last['reason']})" if last.get("reason") else "")
     places = ", ".join(sorted({f"{t['site_name']} ({t['network']})" if t.get("network") else t["site_name"]
                                for t in run}))
-    return True, run[-1]["time"], (f"112 nicht erreichbar: {len(run)} Tests in Folge nicht OK von {len(sites)} "
+    return True, run[-1]["time"], (f"{what} nicht erreichbar: {len(run)} Tests in Folge nicht OK von {len(sites)} "
                                    f"Standorten – {places}; zuletzt: {why}")
 
 
-def network_outages(line_obs: list[Obs], min_sites: int) -> dict[str, Obs]:
-    """Active line outages grouped by network: >= min_sites different sites -> one network outage."""
-    by_net: dict[str, list[Obs]] = {}
+def network_outages(line_obs: list[Obs], min_sites: int) -> dict[tuple, Obs]:
+    """Active line outages grouped by emergency number and network: >= min_sites different sites
+    -> one network outage, keyed (service, network)."""
+    by_net: dict[tuple, list[Obs]] = {}
     for o in line_obs:
         if o.active and o.network:
-            by_net.setdefault(o.network, []).append(o)
+            by_net.setdefault((o.service or "112", o.network), []).append(o)
     out = {}
-    for net, obs in by_net.items():
+    for (svc, net), obs in by_net.items():
         sites = sorted({o.site_id for o in obs})
         if len(sites) >= min_sites:
-            out[net] = Obs(f"network:{net}", f"Netz {net}", True, min(o.since for o in obs),
-                           f"gestört an {len(sites)} Standorten: " + ", ".join(o.title.split(" – ")[0] for o in
-                                                                             sorted(obs, key=lambda x: x.title)),
-                           None, net)
+            out[(svc, net)] = Obs(svc_key("network", svc, net), svc_title(svc, net), True, min(o.since for o in obs),
+                                  f"gestört an {len(sites)} Standorten: " + ", ".join(
+                                      o.title.split(" – ")[0] for o in sorted(obs, key=lambda x: x.title)),
+                                  None, net, service=svc)
     return out
 
 
@@ -460,42 +478,47 @@ class Alerter:
             for ln in lines:
                 tests = q("SELECT time, result, reason, available, counted FROM tests WHERE line_id = %s "
                           "AND time > now() - interval '3 days' ORDER BY time DESC LIMIT 40", (ln["id"],))
-                title = f"{name} – {ln['label']}"
+                svc = service_of(ln["target"])
+                title = f"{name} – {ln['label']}" + ("" if svc == "112" else f" · {service_short(svc)}")
                 net = ln["network"] or None
                 a, since, detail = line_down(tests, now, n_fail, fail_min)
-                lines_obs.append(Obs(f"line:{ln['id']}", title, a, since, detail, sid, net))
+                lines_obs.append(Obs(f"line:{ln['id']}", title, a, since, detail, sid, net, service=svc))
                 a, since, detail = measure_fault(tests, n_fail)
-                tech.append(Obs(f"measure:{ln['id']}", title, a, since, detail, sid, net, True))
+                tech.append(Obs(f"measure:{ln['id']}", title, a, since, detail, sid, net, True, service=svc))
 
         out = list(lines_obs)
-        # 112 not reachable from several sites: across all networks and per network
+        # not reachable from several sites, per emergency number: across networks and per network
         n_cross = int(float(s["alert_cross_tests"]))
         recent = q("SELECT t.time, t.site_id, coalesce(x.name, t.site_id) AS site_name, t.network, t.result, "
-                   "t.reason, t.available, t.counted FROM tests t JOIN lines l ON l.id = t.line_id "
-                   "JOIN sites x ON x.id = t.site_id WHERE l.enabled AND x.enabled "
+                   "t.reason, t.available, t.counted, coalesce(t.service, '112') AS service FROM tests t "
+                   "JOIN lines l ON l.id = t.line_id JOIN sites x ON x.id = t.site_id WHERE l.enabled AND x.enabled "
                    "AND t.time > now() - interval '1 day' ORDER BY t.time DESC LIMIT 400")
-        # across networks only if the failures come from at least 2 networks - one network
-        # alone is that network's matter (net112), not the centre's
-        a, since, detail = unreachable(recent, n_cross, min_networks=2)
-        out.append(Obs("all112", "Notruf 112", a, since, detail))
-        for net in {t["network"] for t in recent if t["network"]} | self._known_keys("net112:"):
-            a, since, detail = unreachable([t for t in recent if t["network"] == net], n_cross)
-            out.append(Obs(f"net112:{net}", f"Netz {net}", a, since, detail, network=net))
+        for svc in sorted({t["service"] for t in recent}):
+            mine = [t for t in recent if t["service"] == svc]
+            what = service_short(svc) if svc != "test" else "Testziel"
+            # across networks only if the failures come from at least 2 networks - one network
+            # alone is that network's matter, not the centre's
+            a, since, detail = unreachable(mine, n_cross, min_networks=2, what=what)
+            out.append(Obs(svc_key("all", svc), svc_title(svc), a, since, detail, service=svc))
+            for net in sorted({t["network"] for t in mine if t["network"]}):
+                a, since, detail = unreachable([t for t in mine if t["network"] == net], n_cross, what=what)
+                out.append(Obs(svc_key("net", svc, net), svc_title(svc, net), a, since, detail, network=net,
+                               service=svc))
         outages = network_outages(lines_obs, int(float(s["alert_network_sites"])))
-        for net in {o.network for o in lines_obs if o.network} | self._known_keys("network:"):
-            out.append(outages.get(net) or Obs(f"network:{net}", f"Netz {net}", False, network=net))
+        for svc, net in sorted({(o.service, o.network) for o in lines_obs if o.network}):
+            out.append(outages.get((svc, net)) or Obs(svc_key("network", svc, net), svc_title(svc, net), False,
+                                                      network=net, service=svc))
 
         pct, hours = float(s["alert_avail_pct"]), int(float(s["alert_avail_hours"]))
-        rows = q("SELECT network, count(*) FILTER (WHERE counted) AS n, count(*) FILTER (WHERE available) AS ok "
-                 "FROM tests WHERE time > now() - make_interval(hours => %s) AND network <> '' GROUP BY network",
-                 (hours,))
-        for net in self._known_keys("avail:") - {r["network"] for r in rows}:
-            out.append(Obs(f"avail:{net}", f"Netz {net}", False, network=net))   # no tests left: not low
+        rows = q("SELECT coalesce(service, '112') AS service, network, count(*) FILTER (WHERE counted) AS n, "
+                 "count(*) FILTER (WHERE available) AS ok FROM tests WHERE time > now() - make_interval(hours => %s) "
+                 "AND network <> '' GROUP BY 1, 2", (hours,))
         for r in rows:
             low, val = availability_low(r["n"], r["ok"], pct, int(float(s["alert_avail_min_tests"])))
-            out.append(Obs(f"avail:{r['network']}", f"Netz {r['network']}", low, now,
-                           f"Verfügbarkeit {val:.2f} % über {hours} h (Schwelle {pct:g} %, "
-                           f"{r['ok']} von {r['n']} Tests OK)" if low else "", None, r["network"]))
+            out.append(Obs(svc_key("avail", r["service"], r["network"]), svc_title(r["service"], r["network"]), low,
+                           now, f"Verfügbarkeit {val:.2f} % über {hours} h (Schwelle {pct:g} %, "
+                           f"{r['ok']} von {r['n']} Tests OK)" if low else "", None, r["network"],
+                           service=r["service"]))
 
         last_any = q("SELECT max(time) AS t FROM tests")[0]["t"]
         sys_down, sys_since = stale(last_any, now, stale_min) if any_line else (False, None)
@@ -509,11 +532,14 @@ class Alerter:
             reg = None
         a, since, detail = termination_down(reg, now)
         out.append(Obs("termreg", "Prüfsystem – Terminierung", a, since, detail, technical=True))
+        # alarms of networks / numbers no longer observed (no failing line, no tests left): end them
+        # as recovered, not as "line deleted"
+        seen = {o.key for o in out}
+        for st in q("SELECT key, title, network FROM alert_state WHERE active"):
+            kind = st["key"].split(":")[0]
+            if st["key"] not in seen and (kind in ("network", "avail") or re.match(r"^(all|net)", kind)):
+                out.append(Obs(st["key"], st["title"] or st["key"], False, network=st["network"]))
         return out
-
-    def _known_keys(self, prefix: str) -> set[str]:
-        return {r["key"][len(prefix):] for r in self.db.query(
-            "SELECT key FROM alert_state WHERE key LIKE %s", (prefix + "%",))}
 
     def _log(self, o_key: str, site_id, network, kind: str, text: str) -> None:
         self.db.execute("INSERT INTO alert_log (key, site_id, network, kind, text) VALUES (%s,%s,%s,%s,%s)",
@@ -544,14 +570,14 @@ class Alerter:
         # registration of the termination replaces everything it causes on the 112 side
         frozen = set()
         for o in obs:
-            kind = o.key.split(":")[0]
-            if on("all112") and kind in ("line", "network", "net112", "avail"):
-                frozen.add(o.key)                  # "112 not reachable" says it all
-            if o.network and on(f"net112:{o.network}") and kind in ("line", "network"):
+            kind, svc = o.key.split(":")[0], o.service
+            if svc and on(svc_key("all", svc)) and (kind in ("line", "network", "avail") or kind == f"net{svc}"):
+                frozen.add(o.key)                  # "112 not reachable" says it all (per number)
+            if svc and o.network and on(svc_key("net", svc, o.network)) and kind in ("line", "network"):
                 frozen.add(o.key)
-            if on("termreg") and o.key.split(":")[0] in ("line", "network", "avail", "measure"):
+            if on("termreg") and kind in ("line", "network", "avail", "measure"):
                 frozen.add(o.key)
-            if o.key.startswith("line:") and o.network and on(f"network:{o.network}"):
+            if kind == "line" and o.network and svc and on(svc_key("network", svc, o.network)):
                 frozen.add(o.key)
             if (o.key.startswith("probe:") or o.key.startswith("results:")) and on("system"):
                 frozen.add(o.key)
@@ -613,8 +639,8 @@ class Alerter:
         lines = [f"Verfügbarkeitsbericht Notruf 112 – {period.label}", "",
                  f"Gesamtverfügbarkeit: {reports._fmt_pct(tot['pct'])} ({tot['ok']} von {tot['counted']} "
                  f"gezählten Testanrufen OK), ohne Wartungsfenster {reports._fmt_pct(tot['pct_nm'])}", ""]
-        lines += [f"  {r['network'] or '–'}: {reports._fmt_pct(r['pct'])} ({r['outages']} Ausfälle)"
-                  for r in rep["by_network"]]
+        lines += [f"  {service_short(r['service'])} · {r['network'] or '–'}: {reports._fmt_pct(r['pct'])} "
+                  f"({r['outages']} Ausfälle)" for r in rep["by_network"]]
         url = (self.cfg.web.get("public_url") or "").rstrip("/")
         lines += ["", "Einzelheiten im angehängten PDF" + (f" und unter {url}/admin/reports" if url else "") + ".", "",
                   "Gesendet von notrufmon (Verfügbarkeitsüberwachung Notruf 112).", "© artelis s.a. · Luxembourg"]
