@@ -201,14 +201,15 @@ def healthz() -> dict:
 
 @app.get("/api/v1/probe/config")
 def probe_config(authorization: str | None = Header(default=None)) -> dict:
-    return store().probe_config(_site(authorization), cfg().schedule)
+    return store().probe_config(_site(authorization), store().schedule(cfg().schedule))
 
 
 @app.get("/api/v1/probe/poll")
 def probe_poll(authorization: str | None = Header(default=None)) -> dict:
     s = _site(authorization)
     tc = s.get("testcall_at")
-    return {"config_version": s["updated_at"].isoformat(), "testcall": tc.isoformat() if tc else None}
+    version = store().config_version(s, store().schedule(cfg().schedule))
+    return {"config_version": version, "testcall": tc.isoformat() if tc else None}
 
 
 @app.post("/api/v1/probe/announce")

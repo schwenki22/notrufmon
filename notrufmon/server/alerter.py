@@ -386,7 +386,7 @@ class Alerter:
 
     def stale_minutes(self, s: dict) -> float:
         v = float(s["alert_stale_min"])
-        return v if v > 0 else 3 * float(self.cfg.schedule["interval_s"]) / 60
+        return v if v > 0 else 3 * float(self.store.schedule(self.cfg.schedule)["interval_s"]) / 60
 
     # observations ------------------------------------------------------------
     def observe(self, now: dt.datetime, s: dict) -> list[Obs]:

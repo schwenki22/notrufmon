@@ -28,6 +28,31 @@ class ValidationError(ValueError):
     pass
 
 
+# test schedule, editable in the web UI (Prüfplan); config.yaml "schedule:" is the fallback
+SCHEDULE_FIELDS = {  # setting key: (schedule key, min, max, label)
+    "sched_interval_s": ("interval_s", 60, 86400, "Prüfintervall"),
+    "sched_call_s": ("call_s", 5, 120, "Gesprächsdauer"),
+    "sched_gap_s": ("gap_s", 0, 600, "Pause zwischen den Leitungen"),
+}
+SETUP_S = 8          # announcement + call set-up per test, for the occupancy estimate
+
+
+def parse_schedule(form: dict) -> dict:
+    out = {}
+    for key, (_, lo, hi, label) in SCHEDULE_FIELDS.items():
+        raw = str(form.get(key) or "").strip()
+        try:
+            v = int(float(raw.replace(",", ".")))
+        except ValueError:
+            raise ValidationError(f"{label}: keine Zahl") from None
+        if not lo <= v <= hi:
+            raise ValidationError(f"{label}: erlaubt {lo} bis {hi} s")
+        out[key] = str(v)
+    if int(out["sched_call_s"]) >= int(out["sched_interval_s"]):
+        raise ValidationError("Die Gesprächsdauer muss kürzer als das Prüfintervall sein")
+    return out
+
+
 def valid_wg_key(key: str) -> bool:
     try:
         return len(base64.b64decode(key or "", validate=True)) == 32
@@ -272,13 +297,71 @@ class Store:
             self._touch(row["site_id"])
 
     # probe configuration ----------------------------------------------------
+    # test schedule -------------------------------------------------------------
+    def schedule(self, defaults: dict) -> dict:
+        """Effective schedule: web UI settings over config.yaml."""
+        out = dict(defaults)
+        for key, (field, *_rest) in SCHEDULE_FIELDS.items():
+            v = self.get_setting(key)
+            if v not in (None, ""):
+                out[field] = int(v)
+        return out
+
+    def active_sites(self) -> list[str]:
+        """Sites that actually test (enabled, with at least one enabled line), in a stable order."""
+        return [r["id"] for r in self.db.query(
+            "SELECT s.id FROM sites s WHERE s.enabled AND EXISTS "
+            "(SELECT 1 FROM lines l WHERE l.site_id = s.id AND l.enabled) ORDER BY s.id")]
+
+    def site_offset(self, sid: str, interval_s: int, active: list[str] | None = None) -> int:
+        """Start of the site's cycle within the interval: the active sites are spread evenly
+        (3 sites, 15 min: 0, 5, 10 min). Recomputed when a site is added or removed."""
+        active = self.active_sites() if active is None else active
+        if sid not in active:
+            return 0
+        return int(active.index(sid) * int(interval_s) / len(active))
+
+    def config_version(self, site: dict, schedule: dict, active: list[str] | None = None) -> str:
+        """Changes when the site, the schedule or the site's start time changes - the probe
+        polls it and reloads its configuration (another site added -> new start time here)."""
+        offset = self.site_offset(site["id"], schedule["interval_s"], active)
+        raw = f"{site['updated_at'].isoformat()}|{offset}|{schedule['interval_s']}|{schedule['call_s']}|" \
+              f"{schedule['gap_s']}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:20]
+
+    def schedule_plan(self, schedule: dict) -> dict:
+        """Who starts when, and whether the slots are long enough (web UI Prüfplan)."""
+        interval = int(schedule["interval_s"])
+        call, gap = float(schedule["call_s"]), float(schedule["gap_s"])
+        active = self.active_sites()
+        names = {s["id"]: s["name"] for s in self.sites()}
+        slot = interval / len(active) if active else interval
+        rows, nets = [], {}
+        for sid in active:
+            off = self.site_offset(sid, interval, active)
+            lines = self.lines(sid, enabled_only=True)
+            busy = len(lines) * (call + SETUP_S) + max(0, len(lines) - 1) * gap
+            starts = []
+            for i, ln in enumerate(lines):
+                at = off + i * (call + SETUP_S + gap)
+                starts.append({"label": ln["label"], "network": ln["network"], "at": at})
+                nets.setdefault(ln["network"] or "–", []).append(at % interval)
+            rows.append({"id": sid, "name": names.get(sid, sid), "offset": off, "lines": starts, "busy": busy,
+                         "overlap": busy > slot})
+        def longest_gap(times: list[float]) -> float:
+            """Longest time without a test of the network, including the wrap to the next interval."""
+            t = sorted(times)
+            return max([b - a for a, b in zip(t, t[1:])] + [t[0] + interval - t[-1]])
+        return {"interval": interval, "slot": slot, "sites": rows,
+                "networks": {n: longest_gap(t) for n, t in sorted(nets.items())}}
+
     def probe_config(self, site: dict, schedule: dict) -> dict:
         lines = self.lines(site["id"], enabled_only=True) if site["enabled"] else []
-        # spread the sites over the interval so that tests of different sites rarely overlap
-        offset = int(hashlib.sha256(site["id"].encode()).hexdigest(), 16) % int(schedule["interval_s"])
+        active = self.active_sites()
+        offset = self.site_offset(site["id"], schedule["interval_s"], active)
         return {
             "site_id": site["id"], "name": site["name"], "enabled": site["enabled"],
-            "config_version": site["updated_at"].isoformat(),
+            "config_version": self.config_version(site, schedule, active),
             "schedule": {"interval_s": int(schedule["interval_s"]), "call_s": float(schedule["call_s"]),
                          "gap_s": float(schedule["gap_s"]), "offset_s": offset},
             "gateway": ({"host": site["gw_host"], "port": site["gw_api_port"], "user": site["gw_api_user"],
