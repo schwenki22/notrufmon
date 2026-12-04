@@ -49,6 +49,8 @@ Wartungsfenster. Firewall: ausgehend TCP 587, 465 oder 25 zum Mailserver.
 
 | Meldung | Auslöser (Standard) | Art |
 |---|---|---|
+| 112 nicht erreichbar (je Netz) | die letzten 2 Tests eines Netzes nicht OK, von mindestens 2 Standorten – z. B. Probe 1 POST, dann Probe 2 POST; ein OK-Test dazwischen setzt zurück | Notruf 112 |
+| Notruf 112 nicht erreichbar | dasselbe über alle Netze, mit mindestens 2 Netzen (deutet auf die Leitstelle oder ihre Anbindung) | Notruf 112 |
 | Leitung gestört | 2 Tests in Folge nicht OK („Probe gestört“ zählt nicht) | Notruf 112 |
 | Netzstörung | dasselbe Netz an ≥ 2 Standorten gestört – eine Meldung statt vieler | Notruf 112 |
 | Verfügbarkeit | Netz über 24 h unter 99 % (ab 20 Tests) | Notruf 112 |

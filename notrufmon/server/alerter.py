@@ -6,6 +6,14 @@ adjustable in the web UI under "Alarmierung"):
 
   112 (counted towards availability)
     line:<id>        the last 2 counted tests of a line were not OK
+    all112           the last 2 counted tests of ALL lines failed, from at least 2 sites
+                     and 2 networks: the 112 is not reachable (centre, its access or
+                     everything at once); replaces all other 112 messages
+    net112:<name>    the same within one network (e.g. probe 1 POST failed, then
+                     probe 2 POST): replaces that network's line messages
+                     Both are the fast ones: with the sites spread over the interval a
+                     second site tests a few minutes after the first. An OK test of any
+                     site in between resets them - the 112 was reachable then.
     network:<name>   lines of one network are down at >= 2 sites: ONE message
                      "Netzstörung"; the single lines of that network are not
                      reported separately while it lasts
@@ -61,6 +69,9 @@ SETTINGS = {  # key: (default, label, help)
     "alert_fail_tests": ("2", "Leitung gestört: Tests in Folge nicht OK",
                          "Standard 2 – bei 15 min Prüfintervall eine Viertelstunde; „Probe gestört“ zählt nicht"),
     "alert_fail_min": ("0", "Leitung gestört: Mindestdauer (min)", "0 = sofort nach der eingestellten Zahl Tests"),
+    "alert_cross_tests": ("2", "112 nicht erreichbar: Tests in Folge",
+                          "nicht OK, von mindestens 2 Standorten, je Netz und netzübergreifend – schnellster "
+                          "Alarm; ein OK-Test dazwischen setzt zurück; 0 = aus"),
     "alert_network_sites": ("2", "Netzstörung ab Standorten",
                             "Ist dasselbe Netz an so vielen Standorten gestört, kommt eine Meldung „Netzstörung“"),
     "alert_avail_pct": ("99", "Verfügbarkeit je Netz unter (%)", "0 = aus. Gleitend über den Zeitraum darunter"),
@@ -145,6 +156,7 @@ def parse_settings(form: dict) -> dict:
            "alert_escalate_to": _addresses(form.get("alert_escalate_to"), "Erinnerung an"),
            "report_to": _addresses(form.get("report_to"), "Monatsbericht an")}
     for k, lo, hi, typ in (("alert_fail_tests", 1, 20, int), ("alert_fail_min", 0, 1440, int),
+                           ("alert_cross_tests", 0, 20, int),
                            ("alert_network_sites", 2, 100, int), ("alert_avail_pct", 0, 100, float),
                            ("alert_avail_hours", 1, 24 * 31, int), ("alert_avail_min_tests", 1, 100000, int),
                            ("alert_offline_min", 5, 1440, int),
@@ -157,6 +169,8 @@ def parse_settings(form: dict) -> dict:
         if not lo <= v <= hi:
             raise ValueError(f"{SETTINGS[k][1]}: erlaubt {lo:g} bis {hi:g}")
         out[k] = str(int(v)) if typ is int else f"{v:g}"
+    if out["alert_cross_tests"] == "1":
+        raise ValueError(f"{SETTINGS['alert_cross_tests'][1]}: 0 (aus) oder mindestens 2")
     return out
 
 
@@ -253,6 +267,35 @@ def termination_down(state: dict | None, now: dt.datetime, minutes: float = TERM
     why = f"{state.get('code') or ''} {state.get('reason') or ''}".strip() or "keine Antwort"
     return True, since, (f"Registrierung von {state.get('aor') or 'der Rufnummer'} fehlgeschlagen ({why}) – "
                          f"Testanrufe können nicht ankommen, sie zählen als „Probe gestört“")
+
+
+def unreachable(tests: list[dict], n: int, min_sites: int = 2,
+                min_networks: int = 1) -> tuple[bool, dt.datetime | None, str]:
+    """tests newest first (any lines, with site_name / network). Active if the newest n counted
+    tests all failed and the failures come from at least min_sites different sites - the 112 is
+    then not reachable from several places. "Probe gestört" is skipped like in line_down; an OK
+    test of any site ends the run."""
+    if n < 2:
+        return False, None, ""
+    run = []
+    for t in tests:
+        if not t.get("counted"):
+            continue
+        if t.get("available"):
+            break
+        run.append(t)
+    sites = []
+    for t in run:
+        if t["site_name"] not in sites:
+            sites.append(t["site_name"])
+    if len(run) < n or len(sites) < min_sites or len({t.get("network") for t in run}) < min_networks:
+        return False, None, ""
+    last = run[0]
+    why = _label(last.get("result", "")) + (f" ({last['reason']})" if last.get("reason") else "")
+    places = ", ".join(sorted({f"{t['site_name']} ({t['network']})" if t.get("network") else t["site_name"]
+                               for t in run}))
+    return True, run[-1]["time"], (f"112 nicht erreichbar: {len(run)} Tests in Folge nicht OK von {len(sites)} "
+                                   f"Standorten – {places}; zuletzt: {why}")
 
 
 def network_outages(line_obs: list[Obs], min_sites: int) -> dict[str, Obs]:
@@ -425,6 +468,19 @@ class Alerter:
                 tech.append(Obs(f"measure:{ln['id']}", title, a, since, detail, sid, net, True))
 
         out = list(lines_obs)
+        # 112 not reachable from several sites: across all networks and per network
+        n_cross = int(float(s["alert_cross_tests"]))
+        recent = q("SELECT t.time, t.site_id, coalesce(x.name, t.site_id) AS site_name, t.network, t.result, "
+                   "t.reason, t.available, t.counted FROM tests t JOIN lines l ON l.id = t.line_id "
+                   "JOIN sites x ON x.id = t.site_id WHERE l.enabled AND x.enabled "
+                   "AND t.time > now() - interval '1 day' ORDER BY t.time DESC LIMIT 400")
+        # across networks only if the failures come from at least 2 networks - one network
+        # alone is that network's matter (net112), not the centre's
+        a, since, detail = unreachable(recent, n_cross, min_networks=2)
+        out.append(Obs("all112", "Notruf 112", a, since, detail))
+        for net in {t["network"] for t in recent if t["network"]} | self._known_keys("net112:"):
+            a, since, detail = unreachable([t for t in recent if t["network"] == net], n_cross)
+            out.append(Obs(f"net112:{net}", f"Netz {net}", a, since, detail, network=net))
         outages = network_outages(lines_obs, int(float(s["alert_network_sites"])))
         for net in {o.network for o in lines_obs if o.network} | self._known_keys("network:"):
             out.append(outages.get(net) or Obs(f"network:{net}", f"Netz {net}", False, network=net))
@@ -488,6 +544,11 @@ class Alerter:
         # registration of the termination replaces everything it causes on the 112 side
         frozen = set()
         for o in obs:
+            kind = o.key.split(":")[0]
+            if on("all112") and kind in ("line", "network", "net112", "avail"):
+                frozen.add(o.key)                  # "112 not reachable" says it all
+            if o.network and on(f"net112:{o.network}") and kind in ("line", "network"):
+                frozen.add(o.key)
             if on("termreg") and o.key.split(":")[0] in ("line", "network", "avail", "measure"):
                 frozen.add(o.key)
             if o.key.startswith("line:") and o.network and on(f"network:{o.network}"):

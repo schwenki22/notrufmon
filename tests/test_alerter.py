@@ -169,6 +169,7 @@ def test_line_alarm_once_then_recovery(eng):
 
 def test_network_outage_bundles_sites(eng):
     a, sent = eng["a"], eng["sent"]
+    eng["store"].set_setting("alert_cross_tests", "0")       # the older, slower rule alone
     for sid in ("esch", "wiltz", "ettelbruck"):
         _test(eng, sid, "Orange", "not_delivered", 2)
         _test(eng, sid, "Orange", "not_delivered", 1)
@@ -185,6 +186,7 @@ def test_network_outage_bundles_sites(eng):
 
 def test_network_outage_after_a_single_line(eng):
     a, sent = eng["a"], eng["sent"]
+    eng["store"].set_setting("alert_cross_tests", "0")       # the older, slower rule alone
     _test(eng, "esch", "POST", "not_delivered", 3)
     _test(eng, "esch", "POST", "not_delivered", 2)
     a.step()                                                      # first only Esch: a line alarm
@@ -377,3 +379,60 @@ def test_measure_fault_skips_registration_losses():
     assert not al.measure_fault(tests, 2)[0]
     tests[1]["reason"] = "GSM-Port 1 nicht bereit"
     assert not al.measure_fault(tests, 2)[0]                       # only one real probe fault
+
+
+
+# ----------------------------------------------------------------------------- 112 not reachable (several probes)
+def _u(site, net, result, minutes_ago):
+    t = _t(result, minutes_ago)
+    t.update(site_name=site, network=net)
+    return t
+
+
+def test_unreachable_rule():
+    two_sites = [_u("Wiltz", "POST", "not_delivered", 2), _u("Esch", "POST", "not_delivered", 7)]
+    a, since, detail = al.unreachable(two_sites, 2)
+    assert a and "2 Standorten" in detail and "Esch (POST)" in detail and "Wiltz (POST)" in detail
+    assert not al.unreachable(two_sites, 2, min_networks=2)[0]          # one network only
+    one_site = [_u("Esch", "POST", "not_delivered", 2), _u("Esch", "POST", "not_delivered", 17)]
+    assert not al.unreachable(one_site, 2)[0]                           # that is "Leitung gestört"
+    ok_between = [_u("Wiltz", "POST", "not_delivered", 2), _u("Ettelbruck", "Orange", "ok", 4),
+                  _u("Esch", "POST", "not_delivered", 7)]
+    assert not al.unreachable(ok_between, 2)[0]                         # 112 was reachable meanwhile
+    probe_fault = [_u("Wiltz", "POST", "not_delivered", 2), _u("Ettelbruck", "POST", "probe_error", 4),
+                   _u("Esch", "POST", "not_delivered", 7)]
+    assert al.unreachable(probe_fault, 2)[0]                            # a probe fault neither breaks nor counts
+    assert not al.unreachable(two_sites, 0)[0]                          # 0 = off
+    with pytest.raises(ValueError):
+        al.parse_settings({"alert_cross_tests": "1"})
+
+
+def test_two_probes_same_network_alarm_at_once(eng):
+    a, sent = eng["a"], eng["sent"]
+    _test(eng, "esch", "POST", "not_delivered", 6)                     # probe 1 fails once
+    assert a.step() == 0 and sent == []
+    _test(eng, "wiltz", "POST", "not_delivered", 1)                    # then probe 2: alarm right away
+    a.step()
+    assert len(sent) == 1 and sent[0][1].startswith("[Notruf 112] STÖRUNG: Netz POST: 112 nicht erreichbar")
+    assert _keys(eng) == {"net112:POST"}                               # no line messages on top
+    _test(eng, "ettelbruck", "POST", "ok", 0)                          # any site OK again: recovered
+    a.step()
+    assert "BEHOBEN: Netz POST" in sent[1][1] and _keys(eng) == set()
+
+
+def test_two_probes_different_networks_is_the_112(eng):
+    a, sent = eng["a"], eng["sent"]
+    _test(eng, "esch", "POST", "not_delivered", 6)
+    _test(eng, "wiltz", "Orange", "not_delivered", 1)
+    a.step()
+    assert len(sent) == 1 and "STÖRUNG: Notruf 112: 112 nicht erreichbar" in sent[0][1]
+    assert "Esch (POST)" in sent[0][2] and "Wiltz (Orange)" in sent[0][2]
+    assert _keys(eng) == {"all112"}
+
+
+def test_single_probe_twice_stays_a_line_alarm(eng):
+    a, sent = eng["a"], eng["sent"]
+    _test(eng, "esch", "POST", "not_delivered", 6)
+    _test(eng, "esch", "POST", "not_delivered", 1)
+    a.step()
+    assert _keys(eng) == {"line:%d" % eng["lines"][("esch", "POST")]}
