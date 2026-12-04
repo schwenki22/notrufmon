@@ -355,3 +355,21 @@ def test_identity_format_reaches_probe(server):
     cfg = s.probe_config(s.site("ettelbruck"), {"interval_s": 900, "call_s": 15, "gap_s": 30})
     assert [ln for ln in cfg["lines"] if ln["id"] == lid][0]["identity_user"] == "20626375"
     assert 'value="national" selected' in _get(base, f"/admin/lines/{lid}")
+
+
+def test_schedule_page_and_poll_version(server):
+    base, appmod = server
+    s = appmod.store()
+    page = _get(base, "/admin/schedule")
+    assert "Prüfplan" in page and "Ablauf je Intervall" in page and "Derzeit aus" in page
+    page = _post(base, "/admin/schedule", {"sched_interval_s": "20", "sched_call_s": "15", "sched_gap_s": "0"})
+    assert "Prüfintervall: erlaubt 60" in page
+    _post(base, "/admin/schedule", {"sched_interval_s": "1200", "sched_call_s": "20", "sched_gap_s": "10"})
+    sched = s.schedule(appmod.cfg().schedule)
+    assert sched["interval_s"] == 1200 and sched["call_s"] == 20
+    site = s.site("ettelbruck")
+    cfg = s.probe_config(site, sched)
+    assert cfg["schedule"]["interval_s"] == 1200 and cfg["config_version"] == s.config_version(site, sched)
+    assert "Derzeit aus" not in _get(base, "/admin/schedule")
+    for k in ("sched_interval_s", "sched_call_s", "sched_gap_s"):          # leave the defaults for others
+        appmod.db().execute("DELETE FROM settings WHERE key = %s", (k,))

@@ -259,7 +259,9 @@ sudo nano config.yaml
   
   Steht der Server hinter NAT: `public_ip:` auf die öffentliche IP setzen, bei
   registrierter Rufnummer geht auch `public_ip: auto`.
-- `schedule:` Prüfintervall und Gesprächsdauer (wie mit der Leitstelle abgestimmt).
+- `schedule:` Prüfintervall und Gesprächsdauer als Startwert. Im Betrieb in der Weboberfläche
+  unter **Prüfplan** einstellen (wirkt ohne Neustart); dort steht auch, welcher Standort wann
+  startet. Die Standorte werden automatisch gleichmäßig über das Intervall verteilt.
 - `wireguard:` den Block einkommentieren, `endpoint: notruf.example.lu:51820`.
 - `web:` `public_url: https://notruf.example.lu` (für Links in den Alarm-Mails).
 

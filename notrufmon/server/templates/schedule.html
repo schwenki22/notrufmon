@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% macro mmss(s) %}{{ '%d:%02d'|format((s // 60)|int, (s % 60)|int) }}{% endmacro %}
+{% block content %}
+<h1>Prüfplan</h1>
+<p class="muted">Jede Leitung wird einmal pro Prüfintervall getestet. Die Standorte werden gleichmäßig über das Intervall verteilt
+und rechnen sich neu, wenn ein Standort dazukommt oder wegfällt – so laufen selten zwei Testanrufe gleichzeitig, und jedes Netz
+wird an irgendeinem Standort deutlich öfter geprüft als jede einzelne Leitung.</p>
+
+<form method="post" action="/admin/schedule" class="card"><div class="grid">
+{% for key, f in fields.items() %}
+  <div><label for="{{ key }}">{{ f[3] }} (s)</label><input type="number" id="{{ key }}" name="{{ key }}" value="{{ sched[f[0]] }}" min="{{ f[1] }}" max="{{ f[2] }}">
+  <div class="muted">{% if f[0] == 'interval_s' %}{{ (sched.interval_s / 60)|round(1) }} min – Standard 900{% elif f[0] == 'call_s' %}Standard 15{% else %}zwischen zwei Leitungen desselben Standorts, Standard 30{% endif %}</div></div>
+{% endfor %}
+</div>
+<p class="actions"><button type="submit">Speichern</button><span class="muted">wirkt ohne Neustart; die Probes übernehmen es nach dem laufenden Test</span></p>
+{% if not saved %}<p class="muted">Derzeit aus <code>config.yaml</code>. Nach dem ersten Speichern gilt diese Seite.</p>{% endif %}
+<p class="muted">Häufigere Tests belasten die Netze und die Leitstelle; Netzbetreiber sperren SIMs mit auffälligem Anrufmuster teilweise.
+Das Intervall mit der Leitstelle und den Netzbetreibern abstimmen.</p>
+</form>
+
+<div class="card scroll"><h2>Ablauf je Intervall</h2>
+{% if plan.sites %}
+<p class="muted">{{ plan.sites|length }} aktive Standorte → alle {{ mmss(plan.slot) }} min beginnt ein Standort (Minute:Sekunde nach Beginn des Intervalls).</p>
+<table><tr><th>Start</th><th>Standort</th><th>Leitungen (ungefährer Start)</th><th>belegt</th><th></th></tr>
+{% for r in plan.sites %}<tr><td><b>{{ mmss(r.offset) }}</b></td><td>{{ r.name }}</td>
+<td>{% for ln in r.lines %}<div>{{ mmss(ln.at) }} {{ ln.label }} <span class="muted">{{ ln.network }}</span></div>{% endfor %}</td>
+<td>{{ mmss(r.busy) }} min</td>
+<td>{% if r.overlap %}<span class="warn">länger als der Abstand zum nächsten Standort – Anrufe überschneiden sich</span>{% endif %}</td></tr>{% endfor %}
+</table>
+<h3>Wie oft jedes Netz geprüft wird</h3>
+<table><tr><th>Netz</th><th>längste Zeit ohne Test des Netzes</th><th>jede Leitung alle</th></tr>
+{% for n, every in plan.networks.items() %}<tr><td>{{ n }}</td><td>{{ mmss(every) }} min</td><td>{{ mmss(plan.interval) }} min</td></tr>{% endfor %}
+</table>
+<p class="muted">Ein landesweiter Ausfall eines Netzes fällt spätestens nach der mittleren Zeit auf; die Alarmierung meldet ihn nach den eingestellten Tests in Folge.
+Gleichmäßiger wird es, wenn jedes Netz an mehreren, über das Intervall verteilten Standorten getestet wird.</p>
+{% else %}<p class="muted">Noch kein Standort mit aktiver Leitung.</p>{% endif %}
+</div>
+{% endblock %}

@@ -21,6 +21,7 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Dashboards: eigenes Grafana im Compose, Lagebild und Verlauf (`deploy/server/grafana/`) | fertig, gegen Grafana 11.3 mit Testdaten geprüft |
 | Alarmierung per Mail: Leitung, Netzstörung, Verfügbarkeit, Technik; Wartungsfenster, Erinnerung (`notrufmon/server/alerter.py`) | fertig, getestet (ohne echten Mailserver) |
 | Verfügbarkeitsberichte je Netz, Standort, Zeitraum: Seite, PDF, CSV, Monatsbericht per Mail (`notrufmon/server/reports.py`) | fertig, getestet |
+| Prüfplan in der Weboberfläche, Standorte dynamisch gleichmäßig über das Intervall verteilt | fertig, getestet |
 | Terminierung wahlweise als registrierte Rufnummer statt SIP-Trunk (Weboberfläche „Terminierung“), mit eigenem Alarm | fertig, gegen nachgebauten Registrar getestet |
 | Fernwartung der Probes per WireGuard (`server/wgsync.py`, `probe/wgenroll.py`) | fertig, Tunnel mit wireguard-go Ende zu Ende getestet |
 

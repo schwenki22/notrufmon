@@ -275,12 +275,12 @@ def _alerting_ctx() -> dict:
             "active": alerter.active_alerts(db), "log": alerter.recent_log(db, 40),
             "windows": alerter.windows(db, include_past=True, limit=30), "now": now,
             "networks": s.networks(), "sites": sites, "names": {x["id"]: x["name"] for x in sites},
-            "stale_auto": round(3 * float(_app().cfg().schedule["interval_s"]) / 60),
+            "stale_auto": round(3 * float(s.schedule(_app().cfg().schedule)["interval_s"]) / 60),
             "avail_effect": alerter.availability_effect(
                 {r["network"]: r["n"] for r in db.query(
                     "SELECT l.network, count(*) AS n FROM lines l JOIN sites x ON x.id = l.site_id "
                     "WHERE l.enabled AND x.enabled AND l.network <> '' GROUP BY l.network")},
-                float(alerter.load_settings(s)["alert_avail_hours"]), float(_app().cfg().schedule["interval_s"])),
+                float(alerter.load_settings(s)["alert_avail_hours"]), float(s.schedule(_app().cfg().schedule)["interval_s"])),
             "default_start": now.astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M"),
             "default_end": (now + dt.timedelta(hours=2)).astimezone(local_tz()).strftime("%Y-%m-%dT%H:%M")}
 
@@ -532,3 +532,35 @@ async def termination_save(request: Request):
     log.info("admin: termination registration %s", "on" if reg else "off")
     return _redirect("/termination", msg="Gespeichert – die Terminierung registriert sich neu (Stand oben, "
                      "nach einigen Sekunden neu laden)." if reg else "Gespeichert – Registrierung aus.")
+
+
+# ----------------------------------------------------------------------------- test schedule
+@router.get("/schedule", response_class=HTMLResponse)
+async def schedule_page(msg: str = "", err: str = "") -> HTMLResponse:
+    from .store import SCHEDULE_FIELDS
+
+    def load():
+        s = _app().store()
+        sched = s.schedule(_app().cfg().schedule)
+        saved = any(s.get_setting(k) not in (None, "") for k in SCHEDULE_FIELDS)
+        return sched, s.schedule_plan(sched), saved
+    sched, plan, saved = await run_in_threadpool(load)
+    return _render("schedule.html", sched=sched, plan=plan, saved=saved, fields=SCHEDULE_FIELDS, msg=msg, err=err)
+
+
+@router.post("/schedule")
+async def schedule_save(request: Request):
+    from .store import parse_schedule
+    _check_origin(request)
+    try:
+        values = parse_schedule(dict(await request.form()))
+    except ValidationError as e:
+        return _redirect("/schedule", err=str(e))
+
+    def save():
+        for k, v in values.items():
+            _app().store().set_setting(k, v)
+    await run_in_threadpool(save)
+    log.info("admin: schedule saved %s", values)
+    return _redirect("/schedule", msg="Gespeichert – die Probes übernehmen den Prüfplan innerhalb von etwa 20 s "
+                     "(nach dem gerade laufenden Test).")
