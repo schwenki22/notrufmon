@@ -556,7 +556,7 @@ class Alerter:
                   for r in rep["by_network"]]
         url = (self.cfg.web.get("public_url") or "").rstrip("/")
         lines += ["", "Einzelheiten im angehängten PDF" + (f" und unter {url}/admin/reports" if url else "") + ".", "",
-                  "Gesendet von notrufmon (Verfügbarkeitsüberwachung Notruf 112)."]
+                  "Gesendet von notrufmon (Verfügbarkeitsüberwachung Notruf 112).", "© artelis s.a. · Luxembourg"]
         try:
             pdf = reports.render_pdf(rep, self.tz)
             self.send(smtp, to, f"{PREFIX} Verfügbarkeitsbericht {period.label}", "\n".join(lines) + "\n",
@@ -603,7 +603,7 @@ class Alerter:
         if url:
             body += f"Lagebild: {url}/grafana/\nAlarmierung & Wartung: {url}/admin/alerting\n"
         body += ("\nGesendet von notrufmon (Verfügbarkeitsüberwachung Notruf 112). "
-                 "„TECHNIK“ betrifft die Messung, nicht die 112.\n")
+                 "„TECHNIK“ betrifft die Messung, nicht die 112.\n© artelis s.a. · Luxembourg\n")
         return subject, body
 
     def flush(self, s: dict | None = None) -> bool:

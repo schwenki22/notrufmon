@@ -36,3 +36,7 @@ python3 -m pytest -q
 ```
 
 Die Systemtests brauchen PostgreSQL (`NOTRUFMON_TEST_DSN`), sonst werden sie übersprungen.
+
+---
+
+© artelis s.a. · Luxembourg
