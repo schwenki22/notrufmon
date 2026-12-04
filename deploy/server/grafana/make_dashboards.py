@@ -135,6 +135,7 @@ def annotations() -> list:
 
 def dashboard(uid: str, title: str, board: Board, time_from: str, refresh: str, desc: str,
               annos: bool = False) -> dict:
+    desc = f"{desc} · © artelis s.a. · Luxembourg"
     return {"annotations": {"list": annotations() if annos else []},"uid": uid, "title": title, "description": desc, "tags": ["notruf", "112"], "timezone": TZ,
             "editable": False, "graphTooltip": 1, "refresh": refresh, "schemaVersion": 39, "version": 1,
             "time": {"from": time_from, "to": "now"}, "templating": {"list": variables()},

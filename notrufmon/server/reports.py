@@ -246,8 +246,9 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
     ss = getSampleStyleSheet()
     body = ParagraphStyle("b", parent=ss["BodyText"], fontSize=8.5, leading=11)
     small = ParagraphStyle("s", parent=body, fontSize=7.5, leading=9.5)
-    h1 = ParagraphStyle("h1", parent=ss["Heading1"], fontSize=16, spaceAfter=4)
-    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=11.5, spaceBefore=10, spaceAfter=4)
+    petrol, petrol_light, line = colors.HexColor("#005F69"), colors.HexColor("#C5E0E4"), colors.HexColor("#009BA5")
+    h1 = ParagraphStyle("h1", parent=ss["Heading1"], fontSize=16, spaceAfter=4, textColor=petrol)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=11.5, spaceBefore=10, spaceAfter=4, textColor=petrol)
     red, orange, green = colors.HexColor("#c62828"), colors.HexColor("#ef6c00"), colors.HexColor("#2e7d32")
 
     def color_for(v):
@@ -262,8 +263,9 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
         rows += [[Paragraph(str(c), small) if i in wrap_cols else c for i, c in enumerate(row)] for row in data[1:]]
         t = Table(rows, colWidths=[w * mm for w in widths], repeatRows=1)
         style = [("FONT", (0, 1), (-1, -1), "Helvetica", 8),
-                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eceff1")),
-                 ("LINEBELOW", (0, 0), (-1, -1), 0.25, colors.HexColor("#cfd8dc")),
+                 ("BACKGROUND", (0, 0), (-1, 0), petrol_light),
+                 ("LINEBELOW", (0, 0), (-1, 0), 0.8, line),
+                 ("LINEBELOW", (0, 1), (-1, -1), 0.25, petrol_light),
                  ("VALIGN", (0, 0), (-1, -1), "TOP")]
         for c in num_cols:
             style.append(("ALIGN", (c, 1), (c, -1), "RIGHT"))
@@ -354,13 +356,17 @@ def render_pdf(rep: dict, tz, title_site: str | None = None) -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(colors.grey)
-        canvas.drawString(12 * mm, 7 * mm, f"notrufmon – Verfügbarkeitsbericht Notruf 112 – {rep['period'].label}")
+        canvas.setStrokeColor(line)
+        canvas.setLineWidth(0.8)
+        canvas.line(12 * mm, 10 * mm, landscape(A4)[0] - 12 * mm, 10 * mm)
+        canvas.drawString(12 * mm, 7 * mm, f"© artelis s.a. · Luxembourg – Verfügbarkeitsbericht Notruf 112 – "
+                                           f"{rep['period'].label}")
         canvas.drawRightString(landscape(A4)[0] - 12 * mm, 7 * mm, f"Seite {doc.page}")
         canvas.restoreState()
 
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
                             topMargin=12 * mm, bottomMargin=14 * mm, title="Verfügbarkeitsbericht Notruf 112",
-                            author="notrufmon", subject=rep["period"].label)
+                            author="artelis s.a. · Luxembourg", subject=rep["period"].label)
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
 

@@ -5,15 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}notrufmon{% endblock %}</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --muted:#667085; --line:#e3e6eb;
-          --accent:#2457c5; --ok:#1e8e3e; --warn:#b26a00; --bad:#c62828; --code:#eef1f5; }
+  /* artelis colours: petrol 0,155,165 (#009BA5) and 0,95,105 (#005F69), light #C5E0E4, red 235,75,10 (#EB4B0A).
+     Text and buttons use the dark petrol (7.4:1 on white); the light petrol and the red (3.4:1 / 3.8:1)
+     are used for lines and markers only. Status colours stay as they are for legibility. */
+  :root { --bg:#eaf4f6; --card:#fff; --fg:#000; --muted:#4f6366; --line:#c5e0e4;
+          --accent:#005f69; --accent2:#009ba5; --brandred:#eb4b0a; --head:#005f69; --headfg:#fff;
+          --ok:#1e8e3e; --warn:#b26a00; --bad:#c62828; --code:#e3f0f2; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#111318; --card:#1a1d24; --fg:#e7e9ee; --muted:#9aa3b2; --line:#2b303a;
-            --accent:#7aa2ff; --ok:#4cc26b; --warn:#f0b44c; --bad:#ff6b6b; --code:#232733; } }
+    :root { --bg:#0c1a1c; --card:#13262a; --fg:#e8f1f2; --muted:#9db3b6; --line:#24474c;
+            --accent:#5cc9d1; --accent2:#009ba5; --brandred:#ff7a45; --head:#003f46; --headfg:#fff;
+            --ok:#4cc26b; --warn:#f0b44c; --bad:#ff6b6b; --code:#1c3438; } }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
-  header b { font-size:17px; } header a { color:var(--fg); text-decoration:none; } header a:hover { color:var(--accent); }
+  header { background:var(--head); color:var(--headfg); border-bottom:3px solid var(--accent2); padding:12px 20px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header b { font-size:17px; } header a { color:var(--headfg); text-decoration:none; } header a:hover { color:#c5e0e4; text-decoration:underline; }
+  header .muted { color:#c5e0e4; } header button.secondary { color:var(--headfg); border-color:#c5e0e4; }
+  footer { max-width:1200px; margin:0 auto; padding:0 16px 24px; color:var(--muted); font-size:12px; }
   main { max-width:1200px; margin:0 auto; padding:20px 16px 60px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px 18px; margin-bottom:16px; }
   h1 { font-size:22px; margin:4px 0 16px; } h2 { font-size:16px; margin:0 0 12px; }
@@ -23,12 +30,16 @@
   a { color:var(--accent); }
   .ok { color:var(--ok); font-weight:600; } .bad { color:var(--bad); font-weight:600; } .warn { color:var(--warn); font-weight:600; }
   .muted { color:var(--muted); font-size:13px; }
-  .msg { border-left:4px solid var(--ok); } .err { border-left:4px solid var(--bad); }
+  .msg { border-left:4px solid var(--accent2); } .err { border-left:4px solid var(--brandred); }
   label { display:block; font-weight:600; margin-top:10px; }
   select, input[type=text], input[type=number], input[type=password], input[type=datetime-local] { width:100%; max-width:520px; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); font:inherit; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:4px 24px; }
   button, .btn { display:inline-block; padding:8px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; font:inherit; cursor:pointer; text-decoration:none; }
+  button:hover, .btn:hover { background:var(--accent2); border-color:var(--accent2); }
   button.secondary, .btn.secondary { background:transparent; color:var(--accent); }
+  button.secondary:hover, .btn.secondary:hover { background:var(--bg); color:var(--accent); }
+  button.danger:hover { background:#a51f1f; border-color:#a51f1f; }
+  select:focus, input:focus { outline:2px solid var(--accent2); outline-offset:1px; }
   button.danger { background:var(--bad); border-color:var(--bad); }
   .actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   .actions form { margin:0; }
@@ -59,5 +70,6 @@
 {% if err %}<div class="card err">{{ err }}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
+<footer>© artelis s.a. · Luxembourg</footer>
 </body>
 </html>
