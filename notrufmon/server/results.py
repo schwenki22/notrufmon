@@ -16,6 +16,21 @@ CLASSES = {
     "misrouted": "Fehlgeleitet",          # answered, but not by the test system (e.g. a dispatcher)
     "probe_error": "Probe gestört",       # measurement failed - not counted as 112 outage
 }
+# emergency numbers that are evaluated as such; any other dialled number is a test target (lab)
+SERVICES = {"112": "Notruf 112", "113": "Polizei 113", "test": "Testziel"}
+EMERGENCY = ("112", "113")
+
+
+def service_of(target: str | None) -> str:
+    """'112' / '113' for those numbers (also with + or spaces), 'test' for anything else."""
+    digits = re.sub(r"\D", "", target or "")
+    return digits if digits in EMERGENCY else "test"
+
+
+def service_short(svc: str | None) -> str:
+    return "Test" if svc == "test" else (svc or "112")
+
+
 AVAILABLE = {"ok"}
 # reason prefix of tests that could not arrive because the termination was not registered:
 # a fault of the test system, not of the probe and not of the 112

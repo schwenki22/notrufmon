@@ -36,7 +36,7 @@
     ]
   },
   "uid": "notruf-verlauf",
-  "title": "Notruf 112 – Verlauf",
+  "title": "Notruf – Verlauf",
   "description": "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf; Wartungen und Alarme als Markierung · © artelis s.a. · Luxembourg",
   "tags": [
     "notruf",
@@ -103,6 +103,31 @@
           ]
         },
         "sort": 1
+      },
+      {
+        "name": "service",
+        "label": "Notrufnummer",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "query": "SELECT DISTINCT coalesce(service, '112') AS __value, CASE coalesce(service, '112') WHEN 'test' THEN 'Testziel' ELSE coalesce(service, '112') END AS __text FROM tests ORDER BY 1",
+        "definition": "SELECT DISTINCT coalesce(service, '112') AS __value, CASE coalesce(service, '112') WHEN 'test' THEN 'Testziel' ELSE coalesce(service, '112') END AS __text FROM tests ORDER BY 1",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__all'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
       }
     ]
   },
@@ -127,7 +152,7 @@
   "panels": [
     {
       "type": "timeseries",
-      "title": "Verfügbarkeit je Netz",
+      "title": "Verfügbarkeit je Notrufnummer und Netz",
       "description": "OK-Anteil je Netz und Zeitabschnitt (mindestens 1 h). Die genaue Verfügbarkeit über den ganzen Zeitraum steht in der Tabelle unten.",
       "interval": "1h",
       "targets": [
@@ -140,7 +165,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), t.network AS metric, round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), CASE coalesce(t.service, '112') WHEN 'test' THEN 'Test' ELSE coalesce(t.service, '112') END || ' · ' || coalesce(t.network, '–') AS metric, round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) GROUP BY 1, 2 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -203,7 +228,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), coalesce(s.name, t.site_id) AS metric, round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS value FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), coalesce(s.name, t.site_id) AS metric, round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS value FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) GROUP BY 1, 2 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -266,7 +291,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS metric, count(*) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS metric, count(*) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) GROUP BY 1, 2 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -405,7 +430,7 @@
     },
     {
       "type": "table",
-      "title": "Verfügbarkeit je Standort und Netz (Zeitraum)",
+      "title": "Verfügbarkeit je Standort, Notrufnummer und Netz (Zeitraum)",
       "description": "Grundlage für den Bericht an die Leitstelle.",
       "targets": [
         {
@@ -417,7 +442,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT coalesce(s.name, t.site_id) AS \"Standort\", t.network AS \"Netz\", count(*) AS \"Tests\", count(*) FILTER (WHERE t.counted) AS \"gezählt\", count(*) FILTER (WHERE t.available) AS \"OK\", round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS \"Verfügbarkeit %\", count(*) FILTER (WHERE t.result = 'no_audio') AS \"Ohne Ton\", count(*) FILTER (WHERE t.result = 'wrong_cli') AS \"Rufnummer falsch\", count(*) FILTER (WHERE t.result = 'not_delivered') AS \"Nicht zugestellt\", count(*) FILTER (WHERE t.result = 'misrouted') AS \"Fehlgeleitet\", count(*) FILTER (WHERE t.result = 'probe_error') AS \"Probe gestört\" FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY 1, 2 ORDER BY 1, 2"
+          "rawSql": "SELECT coalesce(s.name, t.site_id) AS \"Standort\", CASE coalesce(t.service, '112') WHEN 'test' THEN 'Test' ELSE coalesce(t.service, '112') END AS \"Nummer\", t.network AS \"Netz\", count(*) AS \"Tests\", count(*) FILTER (WHERE t.counted) AS \"gezählt\", count(*) FILTER (WHERE t.available) AS \"OK\", round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS \"Verfügbarkeit %\", count(*) FILTER (WHERE t.result = 'no_audio') AS \"Ohne Ton\", count(*) FILTER (WHERE t.result = 'wrong_cli') AS \"Rufnummer falsch\", count(*) FILTER (WHERE t.result = 'not_delivered') AS \"Nicht zugestellt\", count(*) FILTER (WHERE t.result = 'misrouted') AS \"Fehlgeleitet\", count(*) FILTER (WHERE t.result = 'probe_error') AS \"Probe gestört\" FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
         }
       ],
       "fieldConfig": {
@@ -511,7 +536,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), t.network AS metric, avg(t.setup_ms) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND t.setup_ms IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), CASE coalesce(t.service, '112') WHEN 'test' THEN 'Test' ELSE coalesce(t.service, '112') END || ' · ' || coalesce(t.network, '–') AS metric, avg(t.setup_ms) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) AND t.setup_ms IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -573,7 +598,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), t.site_id || ' / ' || t.line_label AS metric, avg(t.gsm_signal_dbm) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND t.gsm_signal_dbm IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(t.time, $__interval), t.site_id || ' / ' || t.line_label AS metric, avg(t.gsm_signal_dbm) AS value FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) AND t.gsm_signal_dbm IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
         }
       ],
       "fieldConfig": {

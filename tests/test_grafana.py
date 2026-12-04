@@ -38,12 +38,12 @@ def _queries():
             yield f"{name}:annotation:{a['name']}", a["target"]["rawSql"]
 
 
-def _expand(sql: str, network: str, site: str) -> str:
+def _expand(sql: str, network: str, site: str, service: str = "'__all'") -> str:
     """What Grafana's PostgreSQL macros turn into (enough to check syntax and grants)."""
     sql = re.sub(r"\$__timeFilter\(([^)]+)\)", r"\1 BETWEEN now() - interval '30 days' AND now()", sql)
     sql = re.sub(r"\$__timeGroupAlias\(([^,]+),[^)]+\)", r"date_trunc('hour', \1) AS time", sql)
     sql = sql.replace("$__timeFrom()", "(now() - interval '30 days')").replace("$__timeTo()", "now()")
-    return sql.replace("$network", network).replace("$site", site)
+    return sql.replace("$network", network).replace("$site", site).replace("$service", service)
 
 
 @pytest.fixture(scope="module")

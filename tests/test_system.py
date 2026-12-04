@@ -242,7 +242,13 @@ def test_alerting_web_ui(server):
 def test_report_pages(server):
     base, appmod = server
     page = _get(base, "/admin/reports?preset=this_month")
-    assert "Verfügbarkeitsbericht" in page and "Je Netz" in page and "VoIP A" in page and "Ausfälle" in page
+    assert "Verfügbarkeitsbericht" in page and "Je Notrufnummer und Netz" in page and "VoIP A" in page
+    assert "Ausfälle" in page and "Notrufnummer" in page
+    page = _get(base, "/admin/reports?preset=this_month&service=113")
+    assert "Polizei 113" in page and "Keine Testanrufe im Zeitraum" in page      # the VoIP line dials 112
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _get(base, "/admin/reports?service=999")
+    assert e.value.code == 400
     assert "/admin/reports/pdf?" in page
     with OPENER.open(base + "/admin/reports/pdf?preset=this_month", timeout=30) as r:
         assert r.headers["Content-Type"] == "application/pdf" and r.read(4) == b"%PDF"

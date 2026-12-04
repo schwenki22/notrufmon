@@ -24,8 +24,16 @@ LABEL = "CASE {col} " + " ".join(f"WHEN '{k}' THEN '{v}'" for k, v in CLASSES.it
 AVAIL = ("round(100.0 * count(*) FILTER (WHERE t.available) "
          "/ NULLIF(count(*) FILTER (WHERE t.counted), 0), 2)")
 # variables: 'All' is the literal '__all' so that an empty list never breaks the SQL
+# emergency number of a test (112 | 113 | test) and of a line (from its dialled number)
+SVC = "coalesce(t.service, '112')"
+SVC_LINE = ("CASE regexp_replace(l.target, '\\D', '', 'g') WHEN '112' THEN '112' WHEN '113' THEN '113' "
+            "ELSE 'test' END")
+SVC_SHORT = "CASE {col} WHEN 'test' THEN 'Test' ELSE {col} END"
 FILTER = ("$__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) "
-          "AND ('__all' IN ($site) OR t.site_id IN ($site))")
+          "AND ('__all' IN ($site) OR t.site_id IN ($site)) "
+          f"AND ('__all' IN ($service) OR {SVC} IN ($service))")
+# "112 · POST"
+SVC_NET = f"{SVC_SHORT.format(col=SVC)} || ' · ' || coalesce(t.network, '–')"
 
 RESULT_COLORS = {"ok": "green", "no_audio": "orange", "wrong_cli": "orange", "not_delivered": "red",
                  "misrouted": "purple", "probe_error": "blue"}
@@ -111,6 +119,9 @@ def variables() -> list:
         var("site", "Standort", "SELECT id AS __value, name AS __text FROM sites "
                                 "UNION SELECT DISTINCT site_id, site_id FROM tests "
                                 "WHERE site_id NOT IN (SELECT id FROM sites) ORDER BY 2"),
+        var("service", "Notrufnummer", "SELECT DISTINCT coalesce(service, '112') AS __value, "
+                                       "CASE coalesce(service, '112') WHEN 'test' THEN 'Testziel' "
+                                       "ELSE coalesce(service, '112') END AS __text FROM tests ORDER BY 1"),
     ]
 
 
@@ -149,9 +160,9 @@ def dashboard(uid: str, title: str, board: Board, time_from: str, refresh: str, 
 def lagebild() -> dict:
     b = Board()
     b.add(stat_availability(
-        "Verfügbarkeit je Netz (Zeitraum)",
-        f"SELECT t.network AS \"Netz\", {AVAIL} AS \"Verfügbarkeit\" FROM tests t "
-        f"WHERE {FILTER} GROUP BY t.network ORDER BY t.network",
+        "Verfügbarkeit je Notrufnummer und Netz (Zeitraum)",
+        f"SELECT {SVC_NET} AS \"Netz\", {AVAIL} AS \"Verfügbarkeit\" FROM tests t "
+        f"WHERE {FILTER} GROUP BY 1 ORDER BY 1",
         "OK-Anteil der gezählten Tests im gewählten Zeitraum; „Probe gestört“ zählt nicht. "
         "Rot unter 99 %, gelb unter 99,9 %."), h=5)
     b.add(table(
@@ -174,14 +185,16 @@ def lagebild() -> dict:
         w=10, h=6, x=14)
     b.add(table(
         "Aktueller Zustand je Leitung",
-        f"SELECT s.name AS \"Standort\", l.label AS \"Leitung\", l.network AS \"Netz\", "
+        f"SELECT s.name AS \"Standort\", l.label AS \"Leitung\", {SVC_SHORT.format(col=SVC_LINE)} AS \"Nummer\", "
+        f"l.network AS \"Netz\", "
         f"CASE l.kind WHEN 'mobile' THEN 'Mobilfunk' ELSE 'VoIP' END AS \"Art\", "
         f"t.time AS \"Letzter Test\", {LABEL.format(col='t.result')} AS \"Ergebnis\", t.reason AS \"Grund\", "
         f"t.gsm_network AS \"Funknetz\", t.gsm_signal_dbm AS \"Signal dBm\" "
         f"FROM lines l JOIN sites s ON s.id = l.site_id "
         f"LEFT JOIN LATERAL (SELECT * FROM tests x WHERE x.line_id = l.id ORDER BY x.time DESC LIMIT 1) t ON true "
         f"WHERE l.enabled AND s.enabled AND ('__all' IN ($network) OR l.network IN ($network)) "
-        f"AND ('__all' IN ($site) OR l.site_id IN ($site)) ORDER BY s.name, l.position, l.id",
+        f"AND ('__all' IN ($site) OR l.site_id IN ($site)) AND ('__all' IN ($service) OR {SVC_LINE} IN ($service)) "
+        f"ORDER BY s.name, l.position, l.id",
         "Letzter Test jeder aktiven Leitung, unabhängig vom gewählten Zeitraum."), h=9)
     b.add(table(
         "Probes",
@@ -201,20 +214,21 @@ def lagebild() -> dict:
             {"id": "custom.cellOptions", "value": {"type": "color-background"}}]}]), w=12, h=8, newline=False)
     b.add(table(
         "Fehlgeschlagene Tests (Zeitraum)",
-        f"SELECT t.time AS \"Zeit\", t.site_id AS \"Standort\", t.line_label AS \"Leitung\", t.network AS \"Netz\", "
+        f"SELECT t.time AS \"Zeit\", t.site_id AS \"Standort\", t.line_label AS \"Leitung\", "
+        f"{SVC_SHORT.format(col=SVC)} AS \"Nummer\", t.network AS \"Netz\", "
         f"{LABEL.format(col='t.result')} AS \"Ergebnis\", t.reason AS \"Grund\", t.sip_code AS \"SIP\" "
         f"FROM tests t WHERE {FILTER} AND NOT t.available ORDER BY t.time DESC LIMIT 500",
         "Alle Tests außer OK, neueste zuerst (höchstens 500)."), w=12, h=8, x=12)
-    return dashboard("notruf-lagebild", "Notruf 112 – Lagebild", b, "now-24h", "1m",
-                     "Zustand je Netz, Leitung und Probe")
+    return dashboard("notruf-lagebild", "Notruf – Lagebild", b, "now-24h", "1m",
+                     "Zustand je Notrufnummer, Netz, Leitung und Probe")
 
 
 # ------------------------------------------------------------------------------ Verlauf
 def verlauf() -> dict:
     b = Board()
     b.add(timeseries(
-        "Verfügbarkeit je Netz",
-        f"SELECT $__timeGroupAlias(t.time, $__interval), t.network AS metric, {AVAIL} AS value "
+        "Verfügbarkeit je Notrufnummer und Netz",
+        f"SELECT $__timeGroupAlias(t.time, $__interval), {SVC_NET} AS metric, {AVAIL} AS value "
         f"FROM tests t WHERE {FILTER} GROUP BY 1, 2 ORDER BY 1",
         "percent", "OK-Anteil je Netz und Zeitabschnitt (mindestens 1 h). Die genaue Verfügbarkeit "
         "über den ganzen Zeitraum steht in der Tabelle unten.", minv=0, maxv=100, calcs=("min",)), h=9)
@@ -230,12 +244,13 @@ def verlauf() -> dict:
         f"count(*) AS value FROM tests t WHERE {FILTER} GROUP BY 1, 2 ORDER BY 1",
         "short", "Anzahl Tests je Ergebnisklasse.", bars=True, stacked=True, calcs=("sum",)), h=8)
     b.add(table(
-        "Verfügbarkeit je Standort und Netz (Zeitraum)",
-        f"SELECT coalesce(s.name, t.site_id) AS \"Standort\", t.network AS \"Netz\", "
+        "Verfügbarkeit je Standort, Notrufnummer und Netz (Zeitraum)",
+        f"SELECT coalesce(s.name, t.site_id) AS \"Standort\", {SVC_SHORT.format(col=SVC)} AS \"Nummer\", "
+        f"t.network AS \"Netz\", "
         f"count(*) AS \"Tests\", count(*) FILTER (WHERE t.counted) AS \"gezählt\", "
         f"count(*) FILTER (WHERE t.available) AS \"OK\", {AVAIL} AS \"Verfügbarkeit %\", "
         + ", ".join(f"count(*) FILTER (WHERE t.result = '{k}') AS \"{v}\"" for k, v in CLASSES.items() if k != "ok")
-        + f" FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE {FILTER} GROUP BY 1, 2 ORDER BY 1, 2",
+        + f" FROM tests t LEFT JOIN sites s ON s.id = t.site_id WHERE {FILTER} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
         "Grundlage für den Bericht an die Leitstelle.", result_col=None,
         extra_overrides=[{"matcher": {"id": "byName", "options": "Verfügbarkeit %"}, "properties": [
             {"id": "decimals", "value": 2},
@@ -244,7 +259,7 @@ def verlauf() -> dict:
             {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}]), h=9)
     b.add(timeseries(
         "Aufbauzeit je Netz",
-        f"SELECT $__timeGroupAlias(t.time, $__interval), t.network AS metric, avg(t.setup_ms) AS value "
+        f"SELECT $__timeGroupAlias(t.time, $__interval), {SVC_NET} AS metric, avg(t.setup_ms) AS value "
         f"FROM tests t WHERE {FILTER} AND t.setup_ms IS NOT NULL GROUP BY 1, 2 ORDER BY 1",
         "ms", "Mittlere Zeit von der Wahl bis zur Annahme beim Prüfsystem."), w=12, h=8, newline=False)
     b.add(timeseries(
@@ -253,7 +268,7 @@ def verlauf() -> dict:
         f"avg(t.gsm_signal_dbm) AS value FROM tests t WHERE {FILTER} AND t.gsm_signal_dbm IS NOT NULL "
         f"GROUP BY 1, 2 ORDER BY 1",
         "dBm", "Signalstärke laut Gateway beim Test (Yeastar, CSQ umgerechnet)."), w=12, h=8, x=12)
-    return dashboard("notruf-verlauf", "Notruf 112 – Verlauf", b, "now-7d", "5m",
+    return dashboard("notruf-verlauf", "Notruf – Verlauf", b, "now-7d", "5m",
                      "Verfügbarkeit, Ergebnisse, Aufbauzeit und Signal im Zeitverlauf; Wartungen und Alarme "
                      "als Markierung", annos=True)
 

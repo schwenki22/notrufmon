@@ -12,7 +12,7 @@ import re
 import secrets
 
 from .db import Database
-from .results import normalize_number
+from .results import normalize_number, service_of, service_short
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 SITE_FIELDS = ("name", "region", "enabled", "gw_host", "gw_api_port", "gw_api_user", "gw_api_password")
@@ -345,7 +345,8 @@ class Store:
             for i, ln in enumerate(lines):
                 at = off + i * (call + SETUP_S + gap)
                 starts.append({"label": ln["label"], "network": ln["network"], "at": at})
-                nets.setdefault(ln["network"] or "–", []).append(at % interval)
+                nets.setdefault(f"{service_short(service_of(ln['target']))} · {ln['network'] or '–'}", []).append(
+                    at % interval)
             rows.append({"id": sid, "name": names.get(sid, sid), "offset": off, "lines": starts, "busy": busy,
                          "overlap": busy > slot})
         def longest_gap(times: list[float]) -> float:
@@ -386,8 +387,8 @@ class Store:
         self.db.execute(
             """INSERT INTO tests (id, time, site_id, line_id, line_label, kind, network, expected_cli, result,
                  reason, available, counted, sip_code, setup_ms, delivered_cli, audio_up, audio_down,
-                 finished_at, probe, call_in, gsm_network, gsm_signal_dbm)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 finished_at, probe, call_in, gsm_network, gsm_signal_dbm, service)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (id) DO NOTHING""",
             (t["id"], ts, site_id, t["line_id"], (line or {}).get("label"), (line or {}).get("kind"),
              (line or {}).get("network"), t["expected_cli"], r["result"], r["reason"], r["available"],
@@ -398,7 +399,8 @@ class Store:
              fin, json.dumps(probe, default=str) if probe else None,
              json.dumps(call, default=str) if call else None,
              str(gsm.get("network"))[:60] if gsm.get("network") else None,
-             gsm.get("signal_dbm") if isinstance(gsm.get("signal_dbm"), int) else None))
+             gsm.get("signal_dbm") if isinstance(gsm.get("signal_dbm"), int) else None,
+             service_of((line or {}).get("target"))))
 
     def save_call_in(self, rec: dict) -> None:
         self.db.execute(

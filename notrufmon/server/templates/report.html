@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Verfügbarkeitsbericht <span class="muted">{{ rep.period.label }}</span></h1>
+<h1>Verfügbarkeitsbericht {{ title }} <span class="muted">{{ rep.period.label }}</span></h1>
 
 <form method="get" action="/admin/reports" class="card"><div class="grid">
   <div><label for="first">Von</label><input type="date" id="first" name="first" value="{{ rep.period.start.date().isoformat() }}"></div>
@@ -9,6 +9,9 @@
     {% for x in sites %}<option value="{{ x.id }}" {% if x.id == sel_site %}selected{% endif %}>{{ x.name }}</option>{% endfor %}</select></div>
   <div><label for="network">Netz</label><select id="network" name="network"><option value="">alle Netze</option>
     {% for n in networks %}<option value="{{ n }}" {% if n == sel_net %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+  <div><label for="service">Notrufnummer</label><select id="service" name="service">
+    {% for k, l in services.items() %}<option value="{{ k }}" {% if k == sel_svc %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <div class="muted">Testziele (z. B. Labornummern) zählen nur auf Wunsch</div></div>
 </div>
 <p class="actions"><button type="submit">Anzeigen</button>
   <a href="/admin/reports">letzter Monat</a> · <a href="/admin/reports?preset=this_month">dieser Monat</a> · <a href="/admin/reports?preset=7d">letzte 7 Tage</a>
@@ -25,24 +28,24 @@
   (wie bei der Alarmierung); kürzere zählen als Einzelausfälle.</p>
 </div>
 
-<div class="card scroll"><h2>Je Netz</h2>
-{% if rep.by_network %}<table><tr><th>Netz</th><th>Tests</th><th>gezählt</th><th>OK</th><th>Verfügbarkeit</th><th>ohne Wartung</th><th>Ausfälle</th><th>Ausfallzeit</th><th>Einzelausfälle</th><th>Aufbau ms</th></tr>
-{% for r in rep.by_network %}<tr><td><b>{{ r.network or '–' }}</b></td><td>{{ r.n }}</td><td>{{ r.counted }}</td><td>{{ r.ok }}</td>
+<div class="card scroll"><h2>Je Notrufnummer und Netz</h2>
+{% if rep.by_network %}<table><tr><th>Nummer</th><th>Netz</th><th>Tests</th><th>gezählt</th><th>OK</th><th>Verfügbarkeit</th><th>ohne Wartung</th><th>Ausfälle</th><th>Ausfallzeit</th><th>Einzelausfälle</th><th>Aufbau ms</th></tr>
+{% for r in rep.by_network %}<tr><td><b>{{ svc(r.service) }}</b></td><td><b>{{ r.network or '–' }}</b></td><td>{{ r.n }}</td><td>{{ r.counted }}</td><td>{{ r.ok }}</td>
 <td class="{{ pct_css(r.pct) }}">{{ fmt_pct(r.pct) }}</td><td class="{{ pct_css(r.pct_nm) }}">{{ fmt_pct(r.pct_nm) }}</td><td>{{ r.outages }}{% if r.outages_maint %} <span class="muted">({{ r.outages_maint }} in Wartung)</span>{% endif %}</td>
 <td>{{ dur(r.outage_s) if r.outage_s else '–' }}</td><td>{{ r.singles }}</td><td>{{ r.setup_ms if r.setup_ms is not none else '–' }}</td></tr>{% endfor %}
 </table><p class="muted">Ausfallzeit: Summe der Ausfälle außerhalb von Wartungsfenstern, vom ersten fehlgeschlagenen bis zum nächsten erfolgreichen Testanruf.</p>
 {% else %}<p class="muted">Keine Testanrufe im Zeitraum.</p>{% endif %}</div>
 
-<div class="card scroll"><h2>Je Standort und Netz</h2>
-{% if rep.by_site %}<table><tr><th>Standort</th><th>Netz</th><th>gezählt</th><th>OK</th><th>Verfügbarkeit</th><th>ohne Wartung</th>{% for k in fail_classes %}<th>{{ CLASSES[k] }}</th>{% endfor %}<th>Probe gestört</th></tr>
-{% for r in rep.by_site %}<tr><td>{{ r.site_name }}</td><td>{{ r.network or '–' }}</td><td>{{ r.counted }}</td><td>{{ r.ok }}</td>
+<div class="card scroll"><h2>Je Standort, Notrufnummer und Netz</h2>
+{% if rep.by_site %}<table><tr><th>Standort</th><th>Nummer</th><th>Netz</th><th>gezählt</th><th>OK</th><th>Verfügbarkeit</th><th>ohne Wartung</th>{% for k in fail_classes %}<th>{{ CLASSES[k] }}</th>{% endfor %}<th>Probe gestört</th></tr>
+{% for r in rep.by_site %}<tr><td>{{ r.site_name }}</td><td>{{ svc(r.service) }}</td><td>{{ r.network or '–' }}</td><td>{{ r.counted }}</td><td>{{ r.ok }}</td>
 <td class="{{ pct_css(r.pct) }}">{{ fmt_pct(r.pct) }}</td><td class="{{ pct_css(r.pct_nm) }}">{{ fmt_pct(r.pct_nm) }}</td>{% for k in fail_classes %}<td>{{ r[k] }}</td>{% endfor %}<td class="muted">{{ r.probe_error }}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">–</p>{% endif %}</div>
 
 <div class="card scroll"><h2>Ausfälle ({{ rep.outages|length }})</h2>
-{% if rep.outages %}<table><tr><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Standort</th><th>Leitung</th><th>Netz</th><th>Tests</th><th>Ursache</th><th>Wartung</th></tr>
+{% if rep.outages %}<table><tr><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Standort</th><th>Leitung</th><th>Nummer</th><th>Netz</th><th>Tests</th><th>Ursache</th><th>Wartung</th></tr>
 {% for o in rep.outages %}<tr><td>{{ o.start_at|lt('%d.%m.%Y %H:%M') }}</td><td>{% if o.ongoing %}<span class="bad">dauert an</span>{% else %}{{ o.end_at|lt('%d.%m.%Y %H:%M') }}{% endif %}</td>
-<td>{{ dur(o.duration_s) }}</td><td>{{ o.site_name }}</td><td>{{ o.line_label }}</td><td>{{ o.network }}</td><td>{{ o.n }}</td>
+<td>{{ dur(o.duration_s) }}</td><td>{{ o.site_name }}</td><td>{{ o.line_label }}</td><td>{{ svc(o.service) }}</td><td>{{ o.network }}</td><td>{{ o.n }}</td>
 <td>{{ o.cause }}{% if o.reason %} <span class="muted">{{ o.reason }}</span>{% endif %}</td><td>{{ o.maint }}</td></tr>{% endfor %}
 </table>{% if rep.outages_cut %}<p class="muted">Nur die ersten Ausfälle; alle Einzelheiten im CSV-Export.</p>{% endif %}
 {% else %}<p class="ok">Keine Ausfälle im Zeitraum.</p>{% endif %}</div>

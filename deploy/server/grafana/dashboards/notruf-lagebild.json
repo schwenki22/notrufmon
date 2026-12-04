@@ -3,8 +3,8 @@
     "list": []
   },
   "uid": "notruf-lagebild",
-  "title": "Notruf 112 – Lagebild",
-  "description": "Zustand je Netz, Leitung und Probe · © artelis s.a. · Luxembourg",
+  "title": "Notruf – Lagebild",
+  "description": "Zustand je Notrufnummer, Netz, Leitung und Probe · © artelis s.a. · Luxembourg",
   "tags": [
     "notruf",
     "112"
@@ -70,6 +70,31 @@
           ]
         },
         "sort": 1
+      },
+      {
+        "name": "service",
+        "label": "Notrufnummer",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "notrufmon-pg"
+        },
+        "query": "SELECT DISTINCT coalesce(service, '112') AS __value, CASE coalesce(service, '112') WHEN 'test' THEN 'Testziel' ELSE coalesce(service, '112') END AS __text FROM tests ORDER BY 1",
+        "definition": "SELECT DISTINCT coalesce(service, '112') AS __value, CASE coalesce(service, '112') WHEN 'test' THEN 'Testziel' ELSE coalesce(service, '112') END AS __text FROM tests ORDER BY 1",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "'__all'",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
       }
     ]
   },
@@ -94,7 +119,7 @@
   "panels": [
     {
       "type": "stat",
-      "title": "Verfügbarkeit je Netz (Zeitraum)",
+      "title": "Verfügbarkeit je Notrufnummer und Netz (Zeitraum)",
       "description": "OK-Anteil der gezählten Tests im gewählten Zeitraum; „Probe gestört“ zählt nicht. Rot unter 99 %, gelb unter 99,9 %.",
       "targets": [
         {
@@ -106,7 +131,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT t.network AS \"Netz\", round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS \"Verfügbarkeit\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) GROUP BY t.network ORDER BY t.network"
+          "rawSql": "SELECT CASE coalesce(t.service, '112') WHEN 'test' THEN 'Test' ELSE coalesce(t.service, '112') END || ' · ' || coalesce(t.network, '–') AS \"Netz\", round(100.0 * count(*) FILTER (WHERE t.available) / NULLIF(count(*) FILTER (WHERE t.counted), 0), 2) AS \"Verfügbarkeit\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) GROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -317,7 +342,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT s.name AS \"Standort\", l.label AS \"Leitung\", l.network AS \"Netz\", CASE l.kind WHEN 'mobile' THEN 'Mobilfunk' ELSE 'VoIP' END AS \"Art\", t.time AS \"Letzter Test\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.gsm_network AS \"Funknetz\", t.gsm_signal_dbm AS \"Signal dBm\" FROM lines l JOIN sites s ON s.id = l.site_id LEFT JOIN LATERAL (SELECT * FROM tests x WHERE x.line_id = l.id ORDER BY x.time DESC LIMIT 1) t ON true WHERE l.enabled AND s.enabled AND ('__all' IN ($network) OR l.network IN ($network)) AND ('__all' IN ($site) OR l.site_id IN ($site)) ORDER BY s.name, l.position, l.id"
+          "rawSql": "SELECT s.name AS \"Standort\", l.label AS \"Leitung\", CASE CASE regexp_replace(l.target, '\\D', '', 'g') WHEN '112' THEN '112' WHEN '113' THEN '113' ELSE 'test' END WHEN 'test' THEN 'Test' ELSE CASE regexp_replace(l.target, '\\D', '', 'g') WHEN '112' THEN '112' WHEN '113' THEN '113' ELSE 'test' END END AS \"Nummer\", l.network AS \"Netz\", CASE l.kind WHEN 'mobile' THEN 'Mobilfunk' ELSE 'VoIP' END AS \"Art\", t.time AS \"Letzter Test\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.gsm_network AS \"Funknetz\", t.gsm_signal_dbm AS \"Signal dBm\" FROM lines l JOIN sites s ON s.id = l.site_id LEFT JOIN LATERAL (SELECT * FROM tests x WHERE x.line_id = l.id ORDER BY x.time DESC LIMIT 1) t ON true WHERE l.enabled AND s.enabled AND ('__all' IN ($network) OR l.network IN ($network)) AND ('__all' IN ($site) OR l.site_id IN ($site)) AND ('__all' IN ($service) OR CASE regexp_replace(l.target, '\\D', '', 'g') WHEN '112' THEN '112' WHEN '113' THEN '113' ELSE 'test' END IN ($service)) ORDER BY s.name, l.position, l.id"
         }
       ],
       "fieldConfig": {
@@ -511,7 +536,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT t.time AS \"Zeit\", t.site_id AS \"Standort\", t.line_label AS \"Leitung\", t.network AS \"Netz\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.sip_code AS \"SIP\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND NOT t.available ORDER BY t.time DESC LIMIT 500"
+          "rawSql": "SELECT t.time AS \"Zeit\", t.site_id AS \"Standort\", t.line_label AS \"Leitung\", CASE coalesce(t.service, '112') WHEN 'test' THEN 'Test' ELSE coalesce(t.service, '112') END AS \"Nummer\", t.network AS \"Netz\", CASE t.result WHEN 'ok' THEN 'OK' WHEN 'no_audio' THEN 'Ohne Ton' WHEN 'wrong_cli' THEN 'Rufnummer falsch' WHEN 'not_delivered' THEN 'Nicht zugestellt' WHEN 'misrouted' THEN 'Fehlgeleitet' WHEN 'probe_error' THEN 'Probe gestört' ELSE t.result END AS \"Ergebnis\", t.reason AS \"Grund\", t.sip_code AS \"SIP\" FROM tests t WHERE $__timeFilter(t.time) AND ('__all' IN ($network) OR t.network IN ($network)) AND ('__all' IN ($site) OR t.site_id IN ($site)) AND ('__all' IN ($service) OR coalesce(t.service, '112') IN ($service)) AND NOT t.available ORDER BY t.time DESC LIMIT 500"
         }
       ],
       "fieldConfig": {
