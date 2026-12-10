@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install / update the notrufmon probe on Raspberry Pi OS (Bookworm) or Debian/Ubuntu.
+# Install / update the notrufmon probe on Raspberry Pi OS (Bookworm/Trixie) or Debian/Ubuntu.
+# Runs from the unpacked package (releases/notrufmon-probe-<version>.tar.gz) or from the git checkout.
 #   sudo ./install.sh --server https://notruf.example.net --token <TOKEN> [--ca ca.crt]
 #        [--no-wireguard | --wireguard-renew]
 # Running it again updates the code and keeps the configuration (a given --token replaces the stored one).
@@ -92,4 +93,5 @@ if [ -f /etc/wireguard/wg-notruf.conf ]; then
   wg show wg-notruf 2>/dev/null | sed -n '1,12p' || true
 fi
 echo
+echo "installed: notrufmon probe $(sed -n 's/^__version__ = "\(.*\)"/\1/p' /opt/notrufmon/notrufmon/__init__.py)"
 echo "Logs: journalctl -u notrufmon-probe -f"

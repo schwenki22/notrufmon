@@ -28,7 +28,8 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Fernwartung der Probes per WireGuard (`server/wgsync.py`, `probe/wgenroll.py`) | fertig, Tunnel mit wireguard-go Ende zu Ende getestet |
 
 Installation: [docs/SERVER-INSTALLATION.md](docs/SERVER-INSTALLATION.md) (Server, Schritt für Schritt),
-[docs/INSTALLATION.md](docs/INSTALLATION.md) (Überblick, Probe, TG200, Fernwartung)
+[docs/INSTALLATION.md](docs/INSTALLATION.md) (Überblick, Probe, TG200, Fernwartung),
+[docs/PROBE-INSTALLATION.md](docs/PROBE-INSTALLATION.md) (Probe Schritt für Schritt mit WinSCP)
 
 ## Tests
 

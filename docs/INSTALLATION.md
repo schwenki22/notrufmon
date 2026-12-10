@@ -171,29 +171,28 @@ printf 'Action: Login\r\nUsername: API-BENUTZER\r\nSecret: API-PASSWORT\r\n\r\nA
 
 ## Probe (Raspberry Pi 4, Raspberry Pi OS Lite 64-bit)
 
+Ausführliche Anleitung (SD-Karte, WinSCP, Installation, Update, Fehlersuche):
+**[PROBE-INSTALLATION.md](PROBE-INSTALLATION.md)**.
+
+Kurzfassung: Paket `releases/notrufmon-probe-<VERSION>.tar.gz` auf den Pi kopieren, dann
+
 ```bash
-git clone https://github.com/schwenki22/notrufmon.git ~/notrufmon
+tar xzf notrufmon-probe-<VERSION>.tar.gz && cd notrufmon-probe-<VERSION>
 ```
 
 ```bash
-cd ~/notrufmon && sudo deploy/probe/install.sh --server https://<domain> --token <TOKEN>
-```
-
-```bash
-journalctl -u notrufmon-probe -f
+sudo ./install.sh --server https://<domain> --token <TOKEN>
 ```
 
 Die Probe holt Leitungen und Zeitplan vom Server, kündigt jeden Test an, ruft an
 und meldet das Ergebnis. Ohne Verbindung zum Server ruft sie **nicht** an – ein
 Anruf zur 112, den das Prüfsystem nicht auswerten kann, würde nur belasten.
 
-`install.sh` richtet auch den **WireGuard-Tunnel** zur Fernwartung ein (installiert
-`wireguard-tools`, meldet die Probe am Server an, startet `wg-quick@wg-notruf`).
-Ohne Tunnel: `--no-wireguard` anhängen. Am Standort sind nur ausgehende Verbindungen
-nötig (TCP 443 und UDP 51820 zum Server).
+`install.sh` richtet auch den **WireGuard-Tunnel** zur Fernwartung ein. Am Standort sind
+nur ausgehende Verbindungen nötig (TCP 443 und UDP 51820 zum Server).
 
-Update: `cd ~/notrufmon && git pull && sudo deploy/probe/install.sh` (Konfiguration und
-Tunnel bleiben erhalten).
+Update: neues Paket entpacken, `sudo ./install.sh` (Konfiguration und Tunnel bleiben
+erhalten). Ein neues Paket baut `deploy/probe/release.sh` (im Repository unter `releases/`).
 
 ## Fernwartung der Probes (WireGuard)
 
@@ -224,7 +223,7 @@ ssh -J BENUTZER@notruf.example.net -L 8443:192.168.5.150:443 BENUTZER@10.112.0.2
 
 Tunnel neu einrichten (z. B. nach Neuinstallation des Pi oder Umzug an einen anderen
 Standort): beim Standort *Tunnel zurücksetzen*, dann auf dem Pi
-`sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew`. Die Adresse bleibt beim
+im Ordner des Pakets `sudo ./install.sh --wireguard-renew`. Die Adresse bleibt beim
 Standort, solange er nicht zurückgesetzt wird.
 
 ## Ergebnisse
