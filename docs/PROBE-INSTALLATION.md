@@ -194,6 +194,8 @@ sudo ./install.sh --server https://notruf.example.net --token <TOKEN>
 ```
 
 Mit eigener CA (nur falls in Abschnitt 5 kopiert): `--ca ~/ca.crt` anhängen.
+War die Probe schon einmal installiert, ersetzen `--server`, `--token` und `--ca` die
+gespeicherten Werte; ohne diese Angaben bleibt die Konfiguration unverändert.
 Ohne Fernwartungstunnel: `--no-wireguard` anhängen.
 
 Was `install.sh` macht:
@@ -212,7 +214,7 @@ Am Ende stehen der Status des Dienstes, der Tunnel und die installierte Version,
 ● notrufmon-probe.service - notrufmon probe (112 availability test calls)
      Active: active (running) since ...
 ...
-installed: notrufmon probe 0.13.1
+installed: notrufmon probe 0.13.2
 ```
 
 Den Ordner und das Paket im Heimatverzeichnis kann man danach löschen – oder für ein
@@ -342,7 +344,7 @@ journalctl -u notrufmon-probe --since "1 hour ago" --no-pager
 | `first install needs --server and --token` | Bei der Erstinstallation `--server` und `--token` angeben. |
 | `Python >= 3.11 required` | Zu altes Betriebssystem. Aktuelles Raspberry Pi OS (Bookworm oder neuer) verwenden. |
 | `config fetch failed: HTTP Error 401` | Token falsch oder erneuert. `sudo ./install.sh --token <TOKEN>` |
-| `config fetch failed: <urlopen error [Errno -2] Name or service not known>` | DNS am Standort löst den Server nicht auf. `ping <domain>` prüfen. |
+| `config fetch failed: <urlopen error [Errno -2] Name or service not known>` oder `[Errno -5] No address associated with hostname` | DNS am Standort löst den Server nicht auf. Adresse prüfen: `grep server_url /etc/notrufmon/probe.toml`, dann `getent hosts <domain>` – keine Ausgabe heißt: Name falsch oder der DNS-Server des Standorts (`cat /etc/resolv.conf`) kennt ihn nicht. Falsche Adresse korrigieren: `sudo ./install.sh --server https://<domain>`. |
 | `config fetch failed: ... timed out` / `Connection refused` | TCP 443 zum Server gesperrt. Firewall des Standorts prüfen. |
 | `CERTIFICATE_VERIFY_FAILED` | Uhrzeit des Pi falsch (`timedatectl`) oder Server mit eigener CA → mit `--ca` installieren. |
 | `WARN: wireguard-tools could not be installed` | Kein Zugriff auf die Paketquellen. Später mit Internet `sudo ./install.sh --wireguard-renew`; die Probe misst auch ohne Tunnel. |

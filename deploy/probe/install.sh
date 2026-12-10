@@ -3,7 +3,7 @@
 # Runs from the unpacked package (releases/notrufmon-probe-<version>.tar.gz) or from the git checkout.
 #   sudo ./install.sh --server https://notruf.example.net --token <TOKEN> [--ca ca.crt]
 #        [--no-wireguard | --wireguard-renew]
-# Running it again updates the code and keeps the configuration (a given --token replaces the stored one).
+# Running it again updates the code and keeps the configuration (a given --server/--token/--ca replaces the stored one).
 set -euo pipefail
 
 SERVER="" TOKEN="" CA="" WG="yes"
@@ -48,9 +48,27 @@ if [ ! -f /etc/notrufmon/probe.toml ]; then
       echo 'ca_file = "/etc/notrufmon/ca.crt"'
     fi
   } > /etc/notrufmon/probe.toml
-elif [ -n "$TOKEN" ]; then
-  sed -i "s|^token = .*|token = \"$TOKEN\"|" /etc/notrufmon/probe.toml
-  echo "token in /etc/notrufmon/probe.toml updated"
+else
+  # existing configuration: a given option replaces the stored value
+  if [ -n "$SERVER" ]; then
+    sed -i "s|^server_url = .*|server_url = \"$SERVER\"|" /etc/notrufmon/probe.toml
+    echo "server in /etc/notrufmon/probe.toml updated"
+  fi
+  if [ -n "$TOKEN" ]; then
+    sed -i "s|^token = .*|token = \"$TOKEN\"|" /etc/notrufmon/probe.toml
+    echo "token in /etc/notrufmon/probe.toml updated"
+  fi
+  if [ -n "$CA" ]; then
+    install -m 0640 -o root -g notrufmon "$CA" /etc/notrufmon/ca.crt
+    grep -q '^ca_file' /etc/notrufmon/probe.toml || echo 'ca_file = "/etc/notrufmon/ca.crt"' >> /etc/notrufmon/probe.toml
+    echo "CA in /etc/notrufmon/ca.crt updated"
+  fi
+fi
+echo "server: $(sed -n 's/^server_url = "\(.*\)"/\1/p' /etc/notrufmon/probe.toml)"
+# the server must resolve, otherwise the probe can neither fetch its configuration nor call
+HOST="$(sed -n 's|^server_url = "https\?://\([^/:"]*\).*|\1|p' /etc/notrufmon/probe.toml)"
+if [ -n "$HOST" ] && ! getent ahosts "$HOST" >/dev/null; then
+  echo "WARN: $HOST cannot be resolved (DNS) - check the name and the DNS server of this site (/etc/resolv.conf)"
 fi
 chown root:notrufmon /etc/notrufmon/probe.toml
 chmod 0640 /etc/notrufmon/probe.toml
