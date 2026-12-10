@@ -15,8 +15,9 @@ It must be enabled in the gateway's web UI (API user, password, permitted IP = p
 Span = GSM port + 1 (port 1 -> span 2). Only the status is read here; the calls
 themselves go over SIP through the gateway like any other line.
 
-The output format was taken from Yeastar's documentation and examples, not yet
-from our own device: the parser accepts unknown keys and missing lines.
+Output format checked against a TG200 (firmware 91.3.0.50, Quectel EC21) without SIM cards;
+the lines of a registered port (network name, signal) still come from the documentation.
+The parser accepts unknown keys and missing lines.
 """
 from __future__ import annotations
 
@@ -153,7 +154,12 @@ class TGClient:
                         raise TGError(f"command refused: {parse_kv(rest).get('message', rest)}")
                     started = True
                 continue                               # events before the response
-            if line.strip() == END:
+            if END in line:
+                # TG200 (firmware 91.3) appends the end marker to the last line, after a literal
+                # "\r\n": "Last send AT: AT+CPIN?\r\n--END COMMAND--"
+                head = line.split(END, 1)[0].replace("\\r\\n", "").rstrip()
+                if head:
+                    body.append(head)
                 return "\n".join(body)
             if line.lower().startswith("privilege:"):
                 continue

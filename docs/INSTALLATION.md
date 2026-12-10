@@ -141,13 +141,24 @@ Standort. Die Probe nutzt das Gateway auf zwei Wegen:
 - **Status:** über die TG-API (TCP 5038): Ist der Port bereit, in welchem Netz ist die
   SIM eingebucht, wie stark ist das Signal.
 
-Am Gateway:
+Am Gateway (Menüs laut Yeastar-Anleitung, Firmware 91.3; nach jedem *Save* oben rechts
+**Apply Changes** klicken, sonst wird nichts wirksam):
 
-1. Feste IP-Adresse im Netz der Probe.
-2. SIP-Konten bzw. Trunks und Wegleitung wie oben, je SIM eines.
-3. API aktivieren (Menü „API“ in den Einstellungen, je nach Firmware an anderer
-   Stelle): Benutzer, Passwort, als erlaubte IP nur die Probe.
-4. PIN-Abfrage der SIMs abschalten, Sprachdienst (VoLTE) für das jeweilige Netz aktiv.
+1. Anmelden: ab Werk `http://192.168.5.150`, Benutzer `admin`, Passwort `password` –
+   sofort ändern. Feste IP-Adresse im Netz der Probe (**System → Network**).
+2. PIN-Abfrage der SIMs vorher im Handy abschalten (am Gateway nicht möglich).
+3. Je SIM ein SIP-Konto: **Gateway → VoIP Settings → VoIP Trunk** → *Add VoIP Trunk*,
+   **Trunk Type: Account**, Type SIP, Name / Account / Password (z. B. `post`, `orange`).
+4. Feste Wegleitung je Konto: **Gateway → Routes Settings → IP to Mobile** → *Add IP to Mobile
+   Route*, Call Source = das SIP-Konto, Call Destination = **ein einzelner** 4G-Trunk (keine
+   Mobile-Gruppe – sonst wählt das Gateway irgendeinen Port und es wird das falsche Netz geprüft).
+5. Rufnummernunterdrückung (CLIR) aus: **Gateway → Mobile List → Mobile List** → Modul
+   bearbeiten → Reiter **Call Control**. VoLTE an derselben Stelle unter *Advanced Settings*
+   (verlangt *LTE Only* – dann kein Ausweichen auf 2G/3G; nur einschalten, wenn nötig).
+6. API: **SMS → SMS → API Settings** → *Enable API*, User Name, Password, als Permitted IP
+   nur die Probe. Port 5038. (Yeastar nennt sie SMS-API; die Probe liest darüber nur den
+   Port-Status.) Kommt die Probe nicht durch: **System → Security Center → Firewall Rules**.
+7. Kontrolle: **Status → System Status → Trunk Status** zeigt die angemeldeten Konten.
 
 In der Weboberfläche:
 
@@ -161,13 +172,22 @@ ab. Ist der Port nicht bereit (keine SIM, Modul aus), wählt sie nicht und melde
 auch ohne Einbuchung durchgehen, und wenn nicht, ist genau das der Ausfall. Ist die API
 nicht erreichbar, wird normal gewählt; Netz und Signal fehlen dann beim Ergebnis.
 
-Prüfen von der Probe aus (Ausgabe bitte bei Abweichungen an die Entwicklung):
+Prüfen von der Probe aus (Ausgabe bitte bei Abweichungen an die Entwicklung; geht auch ohne SIM):
 
 ```bash
 printf 'Action: Login\r\nUsername: API-BENUTZER\r\nSecret: API-PASSWORT\r\n\r\nAction: smscommand\r\ncommand: gsm show span 2\r\n\r\nAction: Logoff\r\n\r\n' | nc -q 3 GATEWAY-IP 5038
 ```
 
 `gsm show span 2` ist GSM-Port 1, `gsm show span 3` ist GSM-Port 2.
+
+Was die Probe daraus macht:
+
+```bash
+PYTHONPATH=/opt/notrufmon python3 -c "import asyncio; from notrufmon.probe.yeastar import TGClient; print(asyncio.run(TGClient('GATEWAY-IP', 'API-BENUTZER', 'API-PASSWORT').ports([1, 2])))"
+```
+
+Ohne SIM muss je Port `'up': False` erscheinen (Status `Undetected SIM Card`), mit
+eingebuchter SIM `'up': True`, `'registered': True`, Netzname und Signal.
 
 ## Probe (Raspberry Pi 4, Raspberry Pi OS Lite 64-bit)
 
