@@ -21,7 +21,7 @@ Version haben.
 1. [Voraussetzungen](#1-voraussetzungen)
 2. [Standort in der Weboberfläche anlegen](#2-standort-in-der-weboberfläche-anlegen)
 3. [SD-Karte vorbereiten](#3-sd-karte-vorbereiten)
-4. [Erste Verbindung, feste IP-Adresse](#4-erste-verbindung-feste-ip-adresse)
+4. [Erste Verbindung, Netzwerk einstellen](#4-erste-verbindung-netzwerk-einstellen)
 5. [Paket mit WinSCP auf den Pi kopieren](#5-paket-mit-winscp-auf-den-pi-kopieren)
 6. [Installieren](#6-installieren)
 7. [Prüfen](#7-prüfen)
@@ -97,31 +97,108 @@ Token verloren? Beim Standort *Neuer Probe-Token* – der alte ist dann ungülti
 5. Karte in den Pi stecken, Netzwerkkabel anschließen, Strom einstecken. Der erste Start
    dauert 1–2 Minuten (Dateisystem wird vergrößert, Pi startet einmal neu).
 
-## 4. Erste Verbindung, feste IP-Adresse
+## 4. Erste Verbindung, Netzwerk einstellen
 
 **IP-Adresse herausfinden:** im DHCP-Server bzw. Router des Standorts nach dem Hostnamen
 suchen. Alternativ `ping probe-ettelbruck.local` am Windows-Rechner im selben Netz.
+Anmelden per SSH bzw. PuTTY (siehe [Abschnitt 5](#konsole-öffnen)).
 
 **Feste Adresse:** Die Probe braucht eine Adresse, die sich nicht ändert (für die Freigabe
 der Gateway-API und für die Fehlersuche). Am einfachsten ist eine **DHCP-Reservierung** im
-Router. Ist das nicht möglich, auf dem Pi einstellen (Konsole siehe Abschnitt 5):
+Router – dann bleibt der Pi auf DHCP und hier ist nichts zu tun. Sonst die Adresse auf dem
+Pi mit `nmtui` einstellen.
+
+### Netzwerk mit nmtui einstellen
+
+`nmtui` ist eine Menüoberfläche für das Netzwerk (LAN, WLAN, DHCP, statische Adresse, DNS).
+Bedienung nur mit der Tastatur: **Pfeiltasten** bzw. **Tab** zum Wechseln,
+**Enter** zum Auswählen, **Leertaste** für Ankreuzfelder, **Esc** zurück.
+
+> **Vorsicht bei Änderungen aus der Ferne** (SSH über das Netz oder den Tunnel): Mit einer
+> falschen Adresse, Maske oder einem falschen Gateway ist der Pi danach nicht mehr erreichbar,
+> auch nicht über den Tunnel – dann hilft nur jemand vor Ort mit Bildschirm und Tastatur.
+> Werte vorher mit dem Netzwerk des Standorts abgleichen und, wenn möglich, vor Ort ändern.
 
 ```bash
-nmcli -t -f NAME,DEVICE con show
+sudo nmtui
 ```
 
-Den Namen der Verbindung von `eth0` übernehmen (z. B. `Wired connection 1` oder
-`netplan-eth0`) und Adresse, Präfix, Gateway und DNS anpassen:
+Fehlt der Befehl (`command not found`): `sudo apt install -y network-manager`.
+Die Menüs erscheinen in der Sprache des Systems; hier stehen die englischen Bezeichnungen,
+in Klammern die deutschen.
+
+#### LAN: statische Adresse
+
+1. **Edit a connection** (*Verbindung bearbeiten*) → die kabelgebundene Verbindung wählen
+   (`Wired connection 1`, `netplan-eth0` o. ä., Gerät `eth0`) → **Edit...**
+2. Bei **IPv4 CONFIGURATION** auf `<Automatic>` gehen, Enter, **Manual** wählen,
+   dann rechts daneben **Show** (*Anzeigen*).
+3. Eintragen (Beispielwerte durch die des Standorts ersetzen):
+
+   | Feld | Beispiel | Hinweis |
+   |---|---|---|
+   | Addresses (*Adressen*) | `192.168.5.20/24` | Adresse **mit** Präfix: `/24` = Maske 255.255.255.0 |
+   | Gateway | `192.168.5.1` | Router des Standorts |
+   | DNS servers (*DNS-Server*) | `192.168.5.1` | mit **Add...** weitere hinzufügen |
+   | Search domains | leer | |
+
+   *Never use this network for default route* **nicht** ankreuzen.
+   *Automatically connect* (*Automatisch verbinden*) muss angekreuzt bleiben.
+4. Ganz unten **OK**, dann **Back** und **Quit** (*Beenden*).
+5. Übernehmen durch Neustart – zuverlässiger als die Verbindung im Menü aus- und wieder
+   einzuschalten (über SSH würde *Deactivate* die eigene Sitzung trennen, bevor das
+   Wiedereinschalten ankommt):
+
+   ```bash
+   sudo reboot
+   ```
+
+6. Nach etwa einer Minute mit der **neuen** Adresse per SSH bzw. WinSCP verbinden.
+   WinSCP fragt danach evtl. erneut nach dem Schlüssel des Rechners – beim eigenen Pi
+   mit *Ja* bestätigen.
+
+#### LAN: zurück auf DHCP
+
+Wie oben, bei **IPv4 CONFIGURATION** **Automatic** wählen, die eingetragenen Adressen
+mit **Remove** entfernen, **OK**, `sudo reboot`. Die neue Adresse steht dann im Router.
+
+#### WLAN (nur als Wartungszugang)
+
+Die Testanrufe sollen über LAN laufen – eine Messung über WLAN hängt vom Funk ab.
+WLAN eignet sich als zweiter Weg für die Wartung. Sind LAN und WLAN verbunden, bevorzugt
+der Pi das LAN.
+
+1. Einmalig das WLAN-Land setzen, sonst bleibt WLAN gesperrt:
+   `sudo raspi-config` → *Localisation Options* → *WLAN Country* → `LU`.
+2. `sudo nmtui` → **Activate a connection** (*Verbindung aktivieren*) → unter *Wi-Fi* das
+   Netz wählen → **Activate** → Passwort eingeben.
+3. Für eine feste WLAN-Adresse anschließend unter **Edit a connection** die neue
+   WLAN-Verbindung wie beim LAN bearbeiten.
+
+#### Hostname ändern
+
+`sudo nmtui` → **Set system hostname** (*Rechnernamen setzen*) → z. B. `probe-ettelbruck`
+→ **OK**, dann `sudo reboot`.
+
+### Netzwerk prüfen
 
 ```bash
-sudo nmcli con mod "Wired connection 1" ipv4.method manual ipv4.addresses 192.168.5.20/24 ipv4.gateway 192.168.5.1 ipv4.dns 192.168.5.1
+ip -br addr
 ```
+
+zeigt je Schnittstelle Zustand und Adresse (`eth0 UP 192.168.5.20/24`).
 
 ```bash
-sudo nmcli con up "Wired connection 1"
+ip route
 ```
 
-Die SSH-Verbindung bricht dabei ab; mit der neuen Adresse neu verbinden.
+Die Zeile `default via 192.168.5.1 dev eth0` muss vorhanden sein (Gateway über LAN).
+
+```bash
+getent hosts <domain-des-servers>
+```
+
+muss eine Adresse ausgeben (DNS funktioniert).
 
 **System aktualisieren** (einmalig, braucht Internet):
 
@@ -354,6 +431,8 @@ journalctl -u notrufmon-probe --since "1 hour ago" --no-pager
 | `test skipped - server did not accept the announcement` | Server kurz nicht erreichbar. Die Probe ruft dann absichtlich **nicht** an. |
 | `GSM port 1 not ready ... not dialling` | SIM fehlt, PIN aktiv oder Modul aus. Weboberfläche des Gateways prüfen. |
 | `gateway status not available` | API des TG200 nicht erreichbar (IP, Port 5038, Benutzer, erlaubte IP). Anrufe laufen trotzdem. |
+| Nach einer Netzwerkänderung nicht mehr erreichbar | Vor Ort Bildschirm und Tastatur anschließen, anmelden, `sudo nmtui` → Werte korrigieren oder auf *Automatic* (DHCP) zurück, `sudo reboot`. |
+| Kein WLAN in `nmtui` | WLAN-Land nicht gesetzt: `sudo raspi-config` → *Localisation Options* → *WLAN Country*. |
 | Dienst startet immer wieder neu | `systemctl status notrufmon-probe` und Protokoll an die Entwicklung schicken. |
 
 Dienst von Hand neu starten bzw. Status ansehen:
