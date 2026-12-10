@@ -189,7 +189,7 @@ async def site_wg_reset(request: Request, sid: str):
     await run_in_threadpool(_app().store().wg_reset, sid)
     log.info("admin: wireguard of %s reset", sid)
     return _redirect(f"/sites/{sid}", msg="Tunnel zurückgesetzt – auf der Probe "
-                     "„sudo ~/notrufmon/deploy/probe/install.sh --wireguard-renew“ ausführen.")
+                     "im Ordner des Installationspakets „sudo ./install.sh --wireguard-renew“ ausführen.")
 
 
 @router.post("/sites/{sid}/delete")
