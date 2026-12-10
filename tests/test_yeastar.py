@@ -23,6 +23,27 @@ Network Name:
 Network Status: Not registered
 Signal Quality (0,31): 99"""
 
+# real TG200 output (firmware 91.3.0.50), no SIM inserted; IMEI shortened
+SPAN_TG200_NO_SIM = """D-channel: 2
+Status: Power on, Undetected SIM Card, Active, Standard
+Type: CPE
+Manufacturer: Quectel
+Model Name: EC21
+Model IMEI: 8642870705xxxxx
+Revision: EC21EUXGAR08A08M1G_A0.300.A0.300
+Network Name:
+Network Status: Not registered
+Signal Quality (0,31): -1
+BER value (0,7): -1
+SIM IMSI:
+SIM SMS Center Number:
+PDD: 0
+ASR: 0
+ACD: 0
+Last event: SIM failed
+State: SIM READY REQ
+Last send AT: AT+CPIN?"""
+
 SPAN_NO_SIM = """D-channel: 3
 Status: Power on, Provisioned, Down, Active, Standard, Undetected SIM Card"""
 
@@ -52,8 +73,9 @@ def test_parse_spans_and_csq():
 class FakeTG:
     """Minimal TG API: login, smscommand 'gsm show span N', logoff; events in between."""
 
-    def __init__(self, spans: dict[int, str], password: str = "pw"):
-        self.spans, self.password, self.commands = spans, password, []
+    def __init__(self, spans: dict[int, str], password: str = "pw", inline_end: bool = False):
+        # inline_end: like the real TG200 - end marker glued to the last line after a literal "\r\n"
+        self.spans, self.password, self.commands, self.inline_end = spans, password, [], inline_end
 
     async def handle(self, reader, writer):
         writer.write(b"Asterisk Call Manager/1.1\r\n")
@@ -80,8 +102,9 @@ class FakeTG:
                     self.commands.append(cmd)
                     span = int(cmd.split()[-1])
                     body = self.spans.get(span, "No such span")
-                    writer.write(("Response: Follows\r\nPrivilege: Command\r\n" + body.replace("\n", "\r\n")
-                                  + "\r\n--END COMMAND--\r\n\r\n").encode())
+                    end = "\\r\\n--END COMMAND--\r\n\r\n" if self.inline_end else "\r\n--END COMMAND--\r\n\r\n"
+                    writer.write(("Response: Follows\r\nPrivilege: SMSCommand\r\n" + body.replace("\n", "\r\n")
+                                  + end).encode())
                 elif action == "logoff":
                     writer.write(b"Response: Goodbye\r\n\r\n")
                     await writer.drain()
@@ -109,6 +132,20 @@ def test_client_reads_ports():
     assert cmds == ["gsm show span 2", "gsm show span 3"]          # span = port + 1
     assert ports[1]["network"] == "POST" and ports[1]["port"] == 1
     assert ports[2]["registered"] is False
+
+
+def test_real_tg200_without_sim():
+    s = parse_span(SPAN_TG200_NO_SIM)
+    assert s["up"] is False and s["registered"] is False and s["network"] is None
+    assert s["csq"] is None and s["signal_dbm"] is None and s["model"] == "EC21" and s["imsi"] is None
+    assert parse_spans("GSM span 2: Power on, Undetected SIM Card, Active, Standard\n")[1]["up"] is False
+
+    async def run():
+        async with FakeTG({2: SPAN_TG200_NO_SIM, 3: SPAN_UP}, inline_end=True) as tg:
+            return await TGClient("127.0.0.1", "api", "pw", tg.port, timeout=3).ports([1, 2])
+    ports = asyncio.run(run())                    # used to hang until the timeout
+    assert ports[1]["up"] is False and ports[1]["model"] == "EC21"
+    assert ports[2]["up"] is True and ports[2]["network"] == "POST"
 
 
 def test_client_errors():

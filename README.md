@@ -16,7 +16,7 @@ Basis ist der SIP/RTP-Kern von voipmon (reine Python-Standardbibliothek).
 | Tonprüfung, die Mobilfunk-Umkodierung übersteht (`notrufmon/tones.py`) | fertig, getestet |
 | Terminierung als SIP-Trunk, Zuordnung, Ergebnisklassen (`notrufmon/server/`) | fertig, lokal Ende zu Ende getestet |
 | Probe-Ablauf (SIP-Leitungen, Ankündigung, Zwischenspeicher) | fertig, Ende zu Ende getestet |
-| Anbindung Yeastar TG200: Port-Status, Netz, Signal über die TG-API (`notrufmon/probe/yeastar.py`) | fertig gegen nachgebautes Gateway getestet, Test am echten Gerät offen |
+| Anbindung Yeastar TG200: Port-Status, Netz, Signal über die TG-API (`notrufmon/probe/yeastar.py`) | API am echten TG200 ohne SIM geprüft (0.13.3), Test mit SIM offen |
 | Server: Datenbank, Probe-API, Weboberfläche, Docker-Compose | fertig, Ende zu Ende getestet |
 | Dashboards: eigenes Grafana im Compose, Lagebild und Verlauf (`deploy/server/grafana/`) | fertig, gegen Grafana 11.3 mit Testdaten geprüft |
 | Alarmierung per Mail: Leitung, Netzstörung, Verfügbarkeit, Technik; Wartungsfenster, Erinnerung (`notrufmon/server/alerter.py`) | fertig, getestet (ohne echten Mailserver) |
