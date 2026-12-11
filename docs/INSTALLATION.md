@@ -126,8 +126,9 @@ Grafana läuft im selben Compose (nur auf 127.0.0.1:3000, von außen nur über C
    - **VoIP:** SIP-Server, Benutzer und Passwort des Anschlusses beim Anbieter.
    - **Testrufnummer:** die Nummer, die bei der Leitstelle ankommen muss und dort
      für die Umleitung hinterlegt ist (bei Mobilfunk die Nummer der SIM).
-   - **Gewählte Nummer:** 112. Für Tests im Labor eine normale Testnummer, die auf
-     den Server zeigt.
+   - **Gewählte Nummer:** ist bewusst nicht vorbelegt. Zuerst eine normale Testnummer, die auf
+     den Server zeigt; **112/113 erst nach Ankündigung bei der Leitstelle** und mit eingerichteter
+     Umleitung (beim Speichern fragt die Weboberfläche noch einmal nach).
 
 ## Yeastar TG200 einrichten
 

@@ -42,7 +42,7 @@ def store():
 def _site(s, sid, lines=1):
     s.create_site(sid, {"name": sid.title()})
     for i in range(lines):
-        s.add_line(sid, {"label": f"L{i}", "network": f"N{i}", "cli": "+35220626375", "sip_domain": "x",
+        s.add_line(sid, {"label": f"L{i}", "network": f"N{i}", "cli": "+35220626375", "target": "112", "sip_domain": "x",
                          "username": "u"})
 
 

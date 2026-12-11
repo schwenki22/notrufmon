@@ -386,3 +386,14 @@ def test_schedule_page_and_poll_version(server):
     assert "Derzeit aus" not in _get(base, "/admin/schedule")
     for k in ("sched_interval_s", "sched_call_s", "sched_gap_s"):          # leave the defaults for others
         appmod.db().execute("DELETE FROM settings WHERE key = %s", (k,))
+
+
+def test_line_form_has_no_preset_emergency_number(server):
+    """The dialled number is deliberately empty and required - a new line must never call 112 by default."""
+    base, appmod = server
+    appmod.store().create_site("ohne112", {"name": "Ohne 112"})
+    page = _get(base, "/admin/sites/ohne112")
+    assert 'id="target" name="target" value=""' in page and "echten Notruf" in page
+    page = _post(base, "/admin/sites/ohne112/lines/new", {"label": "x", "kind": "voip", "cli": "+35220626375",
+                                                         "sip_domain": "x", "username": "u", "enabled": "1"})
+    assert "Gewählte Nummer fehlt" in page and appmod.store().lines("ohne112") == []

@@ -153,7 +153,7 @@ async def site_detail(sid: str, msg: str = "", err: str = "") -> HTMLResponse:
         raise HTTPException(404, "Standort nicht gefunden")
     ov = await run_in_threadpool(_overview, sid)
     tests = await run_in_threadpool(s.recent_tests, sid, 30)
-    return _render("site.html", site=site, ov=ov, tests=tests, line={"target": "112", "sip_port": 5060,
+    return _render("site.html", site=site, ov=ov, tests=tests, line={"target": "", "sip_port": 5060,
                    "kind": "mobile", "register": True, "enabled": True}, msg=msg, err=err)
 
 

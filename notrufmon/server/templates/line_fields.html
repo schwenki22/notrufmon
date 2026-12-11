@@ -6,9 +6,8 @@
   <div><label for="network">Netz / Anbieter</label><input type="text" id="network" name="network" value="{{ line.network or '' }}" placeholder="POST, Orange, Tango oder VoIP-Anbieter"></div>
   <div><label for="cli">Testrufnummer</label><input type="text" id="cli" name="cli" value="{{ line.cli or '' }}" placeholder="+352 …" required>
     <div class="muted">Diese Nummer muss bei der Leitstelle ankommen (und dort für die Umleitung hinterlegt sein)</div></div>
-  <div><label for="target">Gewählte Nummer</label><input type="text" id="target" name="target" value="{{ line.target or '112' }}" list="targets">
-    <datalist id="targets"><option value="112">Notruf 112</option><option value="113">Polizei 113</option></datalist>
-    <div class="muted">112 oder 113 werden als Notrufnummer ausgewertet; jede andere Nummer (z. B. eine Labornummer) gilt als Testziel und zählt nicht in die Berichte</div></div>
+  <div><label for="target">Gewählte Nummer</label><input type="text" id="target" name="target" value="{{ line.target or '' }}" placeholder="zuerst eine Testnummer, z. B. 20 62 99 92" required>
+    <div class="muted">Bewusst nicht vorbelegt. 112 oder 113 rufen den <b>echten Notruf</b> – nur nach Ankündigung bei der Leitstelle und mit eingerichteter Umleitung eintragen; sie werden als Notrufnummer ausgewertet. Jede andere Nummer gilt als Testziel und zählt nicht in die Berichte.</div></div>
   <div><label for="sip_domain">SIP-Server</label><input type="text" id="sip_domain" name="sip_domain" value="{{ line.sip_domain or '' }}" required>
     <div class="muted">VoIP: Server des Anbieters · Mobilfunk: IP-Adresse des Gateways</div></div>
   <div><label for="sip_port">SIP-Port</label><input type="number" id="sip_port" name="sip_port" value="{{ line.sip_port or 5060 }}"></div>
@@ -31,3 +30,19 @@
     <label style="font-weight:normal"><input type="checkbox" name="register" value="1" {% if line.register %}checked{% endif %}> registrieren (aus = Gateway/Trunk ohne REGISTER)</label>
     <label style="font-weight:normal"><input type="checkbox" name="enabled" value="1" {% if line.enabled %}checked{% endif %}> aktiv</label></div>
 </div>
+<script>
+/* before saving a line that dials an emergency number: ask (the server checks the number as well) */
+(function () {
+  var t = document.getElementById("target");
+  var f = t && t.form;
+  if (!f) return;
+  var before = t.value.replace(/\D/g, "");
+  f.addEventListener("submit", function (e) {
+    var n = t.value.replace(/\D/g, "");
+    if ((n === "112" || n === "113") && n !== before &&
+        !confirm("Diese Leitung ruft den echten Notruf " + n + ".\n\nNur speichern, wenn der Test bei der Leitstelle angekündigt und die Umleitung der Testrufnummer eingerichtet ist.")) {
+      e.preventDefault();
+    }
+  });
+})();
+</script>

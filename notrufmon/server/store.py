@@ -142,8 +142,8 @@ def clean_line(data: dict, country_code: str = "352", partial: bool = False) -> 
         else:
             out[k] = None if v == "" and k in ("sip_proxy", "auth_username") else v
     if not partial:
-        for k, label in (("label", "Bezeichnung"), ("cli", "Rufnummer"), ("sip_domain", "SIP-Server"),
-                         ("username", "SIP-Benutzer")):
+        for k, label in (("label", "Bezeichnung"), ("cli", "Rufnummer"), ("target", "Gewählte Nummer"),
+                         ("sip_domain", "SIP-Server"), ("username", "SIP-Benutzer")):
             if not out.get(k):
                 raise ValidationError(f"{label} fehlt")
     if "identity" in out and out["identity"] not in IDENTITY_FORMATS:

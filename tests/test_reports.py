@@ -49,7 +49,7 @@ def db():
     for sid in ("esch", "wiltz"):
         for net in ("POST", "Orange"):
             lines[(sid, net)] = s.add_line(sid, {"label": f"{net} Mobil", "kind": "mobile", "network": net,
-                                                 "cli": "+352621000001", "sip_domain": "gw", "username": "u"})
+                                                 "cli": "+352621000001", "target": "112", "sip_domain": "gw", "username": "u"})
     d.lines = lines
     yield d
     d.close()
