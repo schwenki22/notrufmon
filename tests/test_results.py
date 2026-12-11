@@ -82,3 +82,11 @@ def test_next_test_of_same_number_closes_the_window():
     # a different number keeps its window
     other = reg.announce({"id": 3, "cli": "+35299999999"})
     assert other["window_end"] == now[0] + 90 and t113["window_end"] == 1140.0   # untouched: its call is running
+
+
+def test_not_delivered_reason_without_duplicate_code():
+    from notrufmon.server.results import classify
+    r = classify("+35220626375", {"success": False, "sip_code": 500, "reason": "500 Service Unavailable"}, None, True)
+    assert r["result"] == "not_delivered" and r["reason"] == "500 Service Unavailable"
+    r = classify("+35220626375", {"success": False, "sip_code": 486, "reason": "Busy Here"}, None, True)
+    assert r["reason"] == "486 Busy Here"

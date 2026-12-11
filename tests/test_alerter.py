@@ -122,7 +122,7 @@ def eng():
         store.create_site(sid, {"name": name})
         for net in ("POST", "Orange"):
             lines[(sid, net)] = store.add_line(sid, {"label": f"{net} Mobil", "kind": "mobile", "network": net,
-                                                     "cli": "+352621000001", "sip_domain": "gw", "username": "u"})
+                                                     "cli": "+352621000001", "target": "112", "sip_domain": "gw", "username": "u"})
     env = {"a": a, "db": db, "store": store, "sent": sent, "lines": lines}
     for sid in ("esch", "wiltz", "ettelbruck"):
         _health(env, sid)

@@ -82,7 +82,9 @@ def classify(expected_cli: str, probe: dict | None, call_in: dict | None, deadli
             return _r("misrouted", "Anruf wurde angenommen, kam aber nicht beim Prüfsystem an")
         code = probe.get("sip_code") if probe else None
         why = (probe or {}).get("reason") or "keine Antwort"
-        return _r("not_delivered", f"{code} {why}".strip() if code else why, sip_code=code)
+        if code and not str(why).startswith(str(code)):          # the probe's reason may already start with it
+            why = f"{code} {why}"
+        return _r("not_delivered", why, sip_code=code)
 
     want = normalize_number(expected_cli, country_code)
     seen = [n for n in (normalize_number(c, country_code) for c in call_in.get("cli") or []) if n]

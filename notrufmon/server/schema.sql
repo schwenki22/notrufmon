@@ -174,3 +174,6 @@ UPDATE tests t SET service = CASE regexp_replace(l.target, '\D', '', 'g') WHEN '
 UPDATE tests SET service = 'test' WHERE service IS NULL;
 CREATE INDEX IF NOT EXISTS tests_service_time ON tests (service, time DESC);
 ALTER TABLE tests ALTER COLUMN service SET DEFAULT '112';     -- after the backfill above
+
+-- 0.13.5: no default for the dialled number - a line must never call 112 without it being entered on purpose
+ALTER TABLE lines ALTER COLUMN target DROP DEFAULT;
