@@ -9,8 +9,11 @@ Platzhalter in dieser Anleitung:
 | Platzhalter | Bedeutung | Beispiel |
 |---|---|---|
 | `notruf.example.lu` | öffentlicher DNS-Name des Servers | `notruf.leitstelle.lu` |
-| `192.0.2.10` | SBC der Leitstelle bzw. des Carriers, von dem die umgeleiteten Testanrufe kommen | |
-| `203.0.113.0/24` | Netz, aus dem ihr den Server verwaltet (SSH) | |
+| `<SBC-IP>` | SBC der Leitstelle bzw. des Carriers (oder Registrar/Proxy der SIP-Plattform), von dem die umgeleiteten Testanrufe kommen | Adresse, die der Betreiber der Plattform nennt |
+| `<VERWALTUNGSNETZ>` | öffentliche IP bzw. Netz, aus dem ihr den Server per SSH verwaltet | feste Büro-Adresse (`a.b.c.d`) oder Netz mit Präfix (`a.b.c.d/29`) |
+
+Platzhalter in spitzen Klammern **immer ersetzen** – unverändert eingefügt bricht die Shell
+den Befehl mit einem Fehler ab, statt eine falsche Regel anzulegen.
 
 ---
 
@@ -266,14 +269,37 @@ sudo chgrp 991 config.yaml && sudo chmod 640 config.yaml
 
 ## 8. Firewall
 
-Mit `ufw` (die Dienste nutzen das Host-Netzwerk, `ufw` greift also direkt):
+Mit `ufw` (die Dienste nutzen das Host-Netzwerk, `ufw` greift also direkt).
+
+> **Aussperren vermeiden:** Eine falsche SSH-Regel sperrt den Server für SSH, sobald die
+> Firewall aktiv ist (eine schon offene Sitzung bleibt bestehen – der Fehler fällt oft erst
+> beim nächsten Anmelden auf). Diesen Abschnitt nur mit Zugang zur Konsole (KVM bzw.
+> Konsole des Hosters) ausführen und die Schritte unten zum Prüfen einhalten.
+
+**Eigene Adressen herausfinden:**
+
+- `<VERWALTUNGSNETZ>`: die öffentliche Adresse, mit der ihr gerade per SSH verbunden seid:
+
+  ```bash
+  echo "$SSH_CLIENT" | cut -d' ' -f1
+  ```
+
+  Ist das eine feste Adresse des Büros, diese nehmen; wechselnde Adressen (Homeoffice,
+  Mobilfunk) sperren euch später aus – dann das ganze Netz mit Präfix oder ein VPN.
+- `<SBC-IP>`: Adresse des SBC bzw. bei registrierter Rufnummer des Registrars/Proxys
+  (*Terminierung* in der Weboberfläche). Aus dem Namen wird die Adresse mit
+  `getent hosts <NAME>`. RTP (Ton) kommt bei manchen Plattformen von anderen Adressen
+  als SIP – im Zweifel beim Betreiber nach den Adressbereichen fragen und für jede
+  Adresse eine eigene Regel anlegen.
+
+**Regeln anlegen** (Platzhalter ersetzen):
 
 ```bash
 sudo ufw default deny incoming && sudo ufw default allow outgoing
 ```
 
 ```bash
-sudo ufw allow from 203.0.113.0/24 to any port 22 proto tcp
+sudo ufw allow from <VERWALTUNGSNETZ> to any port 22 proto tcp
 ```
 
 ```bash
@@ -281,20 +307,48 @@ sudo ufw allow 443/tcp && sudo ufw allow 80/tcp && sudo ufw allow 51820/udp
 ```
 
 ```bash
-sudo ufw allow from 192.0.2.10 to any port 5060 proto udp && sudo ufw allow from 192.0.2.10 to any port 21000:21999 proto udp
+sudo ufw allow from <SBC-IP> to any port 5060 proto udp && sudo ufw allow from <SBC-IP> to any port 21000:21999 proto udp
 ```
 
-Bei registrierter Rufnummer statt `192.0.2.10` die Adresse(n) des Registrars bzw. Proxys
-und des Media-Servers der SIP-Plattform eintragen; RTP kommt dort oft von anderen Adressen
-als SIP. Im Zweifel beim Betreiber der Plattform nach den Adressbereichen fragen.
+Port 80 dient nur der Umleitung auf HTTPS (bei Let's Encrypt zusätzlich der Prüfung);
+ohne Let's Encrypt kann die Regel entfallen.
+
+**Vor dem Einschalten prüfen:** Die Liste muss die SSH-Regel mit eurer Adresse enthalten
+und darf keine Beispieladresse aus Dokumentationen enthalten (`192.0.2.x`, `198.51.100.x`,
+`203.0.113.x`):
+
+```bash
+sudo ufw show added
+```
+
+```bash
+sudo ufw show added | grep -E "192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|<" && echo "STOPP: Beispieladresse oder Platzhalter - Regel korrigieren" || echo "ok: keine Beispieladressen"
+```
+
+**Mit Rückfallschutz einschalten:** Der erste Befehl schaltet die Firewall in 5 Minuten
+automatisch wieder aus – falls ihr euch doch aussperrt, ist SSH danach wieder offen.
+
+```bash
+sudo systemd-run --on-active=300 --unit=ufw-rueckfall /usr/sbin/ufw disable
+```
 
 ```bash
 sudo ufw enable && sudo ufw status verbose
 ```
 
-Port 80 dient nur der Umleitung auf HTTPS (bei Let's Encrypt zusätzlich der Prüfung);
-ohne Let's Encrypt kann die Regel entfallen. **Vor `ufw enable` prüfen, dass die
-SSH-Regel euer Netz trifft**, sonst sperrt ihr euch aus.
+Jetzt in einem **zweiten** Fenster eine **neue** SSH-Verbindung aufbauen (die alte offen
+lassen). Klappt sie, den Rückfallschutz abbrechen:
+
+```bash
+sudo systemctl stop ufw-rueckfall.timer
+```
+
+Klappt sie nicht: nichts tun – nach 5 Minuten ist die Firewall aus. Regeln korrigieren
+(`sudo ufw status numbered`, falsche Regel mit `sudo ufw delete <NUMMER>` löschen) und
+den Abschnitt „Mit Rückfallschutz einschalten“ wiederholen.
+
+**Später ändern** (z. B. neue Büro-Adresse): immer erst die neue Regel anlegen, dann die
+alte löschen, und mit einer neuen SSH-Verbindung prüfen, bevor die alte geschlossen wird.
 
 ## 9. Starten
 
