@@ -53,6 +53,11 @@ def identity_headers(line: dict) -> list:
     return [("P-Preferred-Identity", f"<sip:{user}@{domain}>")] if user and domain else []
 
 
+def next_slot_wait(offset_s: float, interval_s: float, now: float) -> float:
+    """Seconds until the next start of the site's slot (offset_s + k * interval_s, epoch based)."""
+    return (offset_s - now) % interval_s
+
+
 class Probe:
     def __init__(self, local: dict):
         self.server_url = local["server_url"].rstrip("/")
@@ -194,11 +199,12 @@ class Probe:
     async def cycles(self) -> None:
         s = self.cfg["schedule"]
         interval, gap, call_s = float(s["interval_s"]), float(s["gap_s"]), float(s["call_s"])
-        # first cycle at the site's offset within the interval (spreads sites over the country)
-        wait = (float(s["offset_s"]) - time.time()) % interval
+        offset = float(s["offset_s"])
         while True:
-            await self._wait(wait)
-            start = time.monotonic()
+            # every cycle starts on the site's slot (offset within the interval, spreads the sites);
+            # computed from the clock each time, so a manual test run or a long cycle does not
+            # shift the schedule of the following cycles
+            await self._wait(next_slot_wait(offset, interval, time.time()))
             for i, line in enumerate(self.cfg["lines"]):
                 if self._restart:
                     return
@@ -207,7 +213,6 @@ class Probe:
                 await self.run_test(line, self.uas[line["id"]], call_s)
             if self._restart:
                 return
-            wait = interval - (time.monotonic() - start)
 
     async def registration(self, line: dict, ua: UserAgent) -> None:
         def on_result(res: dict) -> None:

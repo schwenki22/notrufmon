@@ -291,7 +291,7 @@ Am Ende stehen der Status des Dienstes, der Tunnel und die installierte Version,
 ● notrufmon-probe.service - notrufmon probe (112 availability test calls)
      Active: active (running) since ...
 ...
-installed: notrufmon probe 0.13.3
+installed: notrufmon probe 0.13.4
 ```
 
 Den Ordner und das Paket im Heimatverzeichnis kann man danach löschen – oder für ein
