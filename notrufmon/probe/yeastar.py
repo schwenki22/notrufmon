@@ -15,9 +15,9 @@ It must be enabled in the gateway's web UI (API user, password, permitted IP = p
 Span = GSM port + 1 (port 1 -> span 2). Only the status is read here; the calls
 themselves go over SIP through the gateway like any other line.
 
-Output format checked against a TG200 (firmware 91.3.0.50, Quectel EC21) without SIM cards;
-the lines of a registered port (network name, signal) still come from the documentation.
-The parser accepts unknown keys and missing lines.
+Output format checked against a TG200 (firmware 91.3.0.50, Quectel EC21) with a registered
+SIM and with an empty slot (tests/test_yeastar.py). The parser accepts unknown keys and
+missing lines.
 """
 from __future__ import annotations
 

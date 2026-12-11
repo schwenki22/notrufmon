@@ -44,6 +44,27 @@ Last event: SIM failed
 State: SIM READY REQ
 Last send AT: AT+CPIN?"""
 
+# real TG200 output (firmware 91.3.0.50) with a registered SIM; IMEI/IMSI/SMSC anonymised
+SPAN_TG200_REGISTERED = """D-channel: 2
+Status: Power on, Up, Active, Standard
+Type: CPE
+Manufacturer: Quectel
+Model Name: EC21
+Model IMEI: 8642870705xxxxx
+Revision: EC21EUXGAR08A08M1G_A0.300.A0.300
+Network Name: Tango
+Network Status: Registered (Home network)
+Signal Quality (0,31): 21
+BER value (0,7): -1
+SIM IMSI: 270770000000000
+SIM SMS Center Number: +352000000000
+PDD: 0
+ASR: 100
+ACD: 15
+Last event: Hangup
+State: READY
+Last send AT: AT+CEER"""
+
 SPAN_NO_SIM = """D-channel: 3
 Status: Power on, Provisioned, Down, Active, Standard, Undetected SIM Card"""
 
@@ -146,6 +167,17 @@ def test_real_tg200_without_sim():
     ports = asyncio.run(run())                    # used to hang until the timeout
     assert ports[1]["up"] is False and ports[1]["model"] == "EC21"
     assert ports[2]["up"] is True and ports[2]["network"] == "POST"
+
+
+def test_real_tg200_registered():
+    async def run():
+        async with FakeTG({2: SPAN_TG200_REGISTERED, 3: SPAN_TG200_NO_SIM}, inline_end=True) as tg:
+            return await TGClient("127.0.0.1", "api", "pw", tg.port, timeout=3).ports([1, 2])
+    ports = asyncio.run(run())
+    assert ports[1] == {"port": 1, "status": "Power on, Up, Active, Standard", "up": True, "network": "Tango",
+                        "network_status": "Registered (Home network)", "registered": True, "roaming": False,
+                        "csq": 21, "signal_dbm": -71, "imsi": "270770000000000", "model": "EC21"}
+    assert ports[2]["up"] is False
 
 
 def test_client_errors():
